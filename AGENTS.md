@@ -1,0 +1,43 @@
+# Agent instructions
+
+Rules and workflow for AI coding agents (Claude Code, Codex, Cursor, …) working in this repository. They apply equally to humans; this is the short version of the project's conventions. `CLAUDE.md` imports this file.
+
+## Project
+
+Take-home assignment: a travel planning platform with shared trips, provider search, itinerary editing, USD costs and budgets, simulated bookings, downloadable trip documents, and a read-only AI assistant that uses application tools through MCP. The evaluation focuses on backend engineering.
+
+Requirements are the source of truth. Read the relevant parts before non-trivial work:
+
+- `docs/assignment/candidate-guide.md`: constraints, deliverables, evaluation criteria.
+- `docs/assignment/prd.md`: user stories (`US-xx`) and acceptance criteria.
+- `docs/assignment/openAPI.json`: external provider contract, mocked and consumed over HTTP.
+
+Decisions live in `docs/adr/`. Assumptions and open questions live in `docs/assumptions.md`.
+
+## Hard rules
+
+- Never modify anything in `docs/assignment/`. Files are byte-for-byte as supplied; CI verifies their SHA-256 checksums.
+- The application talks to the provider only through its public HTTP contract: never through the mock's data store, internals or control endpoints.
+- The assistant and its MCP tools are read-only. No tool may modify an itinerary or request a booking, and every tool enforces the acting user's trip permissions (a trip ID alone grants nothing).
+- Money is USD only: decimal strings on the wire, `Decimal` in Python (never `float`), rounding rules defined and documented in one place.
+- Never present estimates, search offers or unknown outcomes as confirmed.
+- Datetimes are timezone-aware. Price validity and expiry depend on it.
+- No secrets in code or commits. Configuration comes from the environment, and `.env.example` documents every variable.
+
+## Stack
+
+- Backend, provider mock, MCP layer: Python managed with uv; ruff (lint and format), mypy (types), pytest (tests).
+- Frontend: TypeScript, React and Vite, managed with pnpm.
+
+Component commands are added here as each component is scaffolded.
+
+## Workflow
+
+- Branch from `main` as `<type>/<short-description>` (`feat/trip-sharing`, `fix/booking-retry`). Never commit to `main` directly; a pre-commit hook blocks it.
+- Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(backend): add trip creation endpoint`. PRs are squash-merged, so the PR title becomes the commit on `main`.
+- Reference user stories in PRs (`US-08`) when a change implements or tests one.
+- Before pushing, `pre-commit run --all-files` and the affected test suites must pass.
+- A behavior change ships with a test that fails without it. Prefer tests that exercise real failure modes (timeouts, duplicate requests, concurrent edits, restarts) over tests that only replay canned mock responses.
+- Record significant design decisions as ADRs in `docs/adr/` (start from `docs/adr/template.md`).
+- Record ambiguous requirements in `docs/assumptions.md` instead of resolving them silently.
+- Keep it simple: more processes, layers or folders earn no credit (candidate guide, "What we will evaluate").
