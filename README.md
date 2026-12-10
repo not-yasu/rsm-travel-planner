@@ -69,10 +69,29 @@ _TBD: architecture overview, guarantees and known limitations._ Decisions are re
 
 ## Development workflow
 
-- Branch from `main` as `<type>/<short-description>`; direct commits to `main` are blocked by a local hook.
-- Commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/).
-- PRs are squash-merged and need green CI.
+| Branch | Purpose | Receives |
+| --- | --- | --- |
+| `develop` (default) | Integration of finished work | Squash-merged PRs from `<type>/<short-description>` branches |
+| `main` | Released versions only; every commit is tagged `vX.Y.Z` | Merge-commit promotions from `develop` (and hotfixes) |
+
+- Branch from `develop` as `<type>/<short-description>` and open the PR against `develop`. Direct commits to `develop` and `main` are blocked by a local hook.
+- Commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/); the squash commit takes the PR title.
+- PRs need green CI.
 - Assumptions and open questions go in [docs/assumptions.md](docs/assumptions.md).
+
+### Releases
+
+Versions follow [Semantic Versioning](https://semver.org/), staying on `0.y.z` until the submitted version.
+
+1. Open a PR from `develop` to `main` titled `chore(release): vX.Y.Z`, summarizing what changed since the previous release.
+2. Merge it with **Create a merge commit**, never squash, so `main` and `develop` keep a shared history and later promotions stay clean.
+3. Tag and publish the release:
+
+   ```bash
+   gh release create vX.Y.Z --target main --generate-notes
+   ```
+
+A hotfix branches from `main`, is squash-merged into `main` and released as a patch version; then `main` is merged back into `develop` with a PR titled `chore: merge main into develop`, using a merge commit.
 
 ## AI usage
 

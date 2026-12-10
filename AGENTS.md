@@ -33,8 +33,10 @@ Component commands are added here as each component is scaffolded.
 
 ## Workflow
 
-- Branch from `main` as `<type>/<short-description>` (`feat/trip-sharing`, `fix/booking-retry`). Never commit to `main` directly; a pre-commit hook blocks it.
-- Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(backend): add trip creation endpoint`. PRs are squash-merged, so the PR title becomes the commit on `main`.
+- Two long-lived branches: `develop` (integration, the default branch) and `main` (released versions only). Never commit to either directly; a pre-commit hook blocks it.
+- Branch from `develop` as `<type>/<short-description>` (`feat/trip-sharing`, `fix/booking-retry`) and open the PR against `develop`.
+- Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(backend): add trip creation endpoint`. PRs into `develop` are squash-merged, so the PR title becomes the commit.
+- Releases are promoted from `develop` to `main` by a PR titled `chore(release): vX.Y.Z`, merged with a merge commit (never squash, so both branches keep a shared history), then tagged. See the README's release section.
 - Reference user stories in PRs (`US-08`) when a change implements or tests one.
 - Before pushing, `pre-commit run --all-files` and the affected test suites must pass.
 - A behavior change ships with a test that fails without it. Prefer tests that exercise real failure modes (timeouts, duplicate requests, concurrent edits, restarts) over tests that only replay canned mock responses.

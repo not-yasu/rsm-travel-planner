@@ -25,7 +25,7 @@ repos:
         args: [--maxkb=500]
       - id: detect-private-key
       - id: no-commit-to-branch
-        args: [--branch, main]
+        args: [--branch, main, --branch, develop]
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
