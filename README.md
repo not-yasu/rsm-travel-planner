@@ -65,7 +65,9 @@ _TBD: proposed deployment approach._
 
 ## Architecture
 
-_TBD: architecture overview, guarantees and known limitations._ Decisions are recorded in [docs/adr](docs/adr/).
+A modular monolith in Python (FastAPI, PostgreSQL) with separate API and worker processes, a provider mock as its own service, a read-only MCP server and a React frontend. Every decision, with the alternatives considered, is in the [ADR index](docs/adr/README.md).
+
+_TBD: architecture overview, guarantees and known limitations._
 
 ## Development workflow
 

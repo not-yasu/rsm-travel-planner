@@ -26,8 +26,9 @@ Decisions live in `docs/adr/`. Assumptions and open questions live in `docs/assu
 
 ## Stack
 
-- Backend, provider mock, MCP layer: Python managed with uv; ruff (lint and format), mypy (types), pytest (tests).
-- Frontend: TypeScript, React and Vite, managed with pnpm.
+- Backend, provider mock, MCP layer: Python managed with uv; FastAPI, SQLAlchemy 2.0 and Alembic on PostgreSQL; ruff (lint and format), mypy (types), pytest (tests).
+- Frontend: TypeScript, React, Vite and TanStack Query, managed with pnpm.
+- Architecture: see the [ADR index](docs/adr/README.md). Read the ADR covering an area before changing it; a change that contradicts an ADR needs a new ADR that supersedes it.
 
 Component commands are added here as each component is scaffolded.
 
