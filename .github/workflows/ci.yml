@@ -72,6 +72,54 @@ jobs:
         if: always()
         run: docker logs provider-mock || true
 
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - name: Tests against PostgreSQL (testcontainers)
+        run: uv run pytest
+      - name: Build image
+        run: docker build --tag travel-planner-backend:ci .
+
+  compose:
+    name: Local environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start from scratch with the example configuration
+        run: |
+          cp .env.example .env
+          docker compose up --build --detach
+      - name: Wait until the API is ready
+        run: |
+          for attempt in $(seq 1 60); do
+            curl --fail --silent --show-error http://127.0.0.1:8000/readyz && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Provider mock answers
+        run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
+      - name: Service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop and remove volumes
+        if: always()
+        run: docker compose down --volumes
+
   assignment-integrity:
     name: Assignment files unchanged
     runs-on: ubuntu-latest
