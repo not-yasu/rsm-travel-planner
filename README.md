@@ -19,8 +19,10 @@ Travel planning platform built as a take-home assignment: shared trips with role
 │   ├── adr/             # Architecture decision records
 │   ├── assumptions.md   # Assumptions and open questions
 │   └── ai-usage.md      # How AI was used and how its output was verified
+├── backend/             # API and migrations (FastAPI, SQLAlchemy, Alembic, PostgreSQL)
 ├── provider-mock/       # Mock of the external provider contract (FastAPI + SQLite)
 ├── .github/             # CI workflows, PR template, Dependabot
+├── compose.yaml         # Local environment: PostgreSQL, provider mock, migrations, API
 ├── .env.example         # Every environment variable, with example values
 ├── AGENTS.md            # Rules for AI coding agents (imported by CLAUDE.md)
 └── ruff.toml            # Shared Python lint/format configuration
@@ -32,7 +34,7 @@ Travel planning platform built as a take-home assignment: shared trips with role
 - [uv](https://docs.astral.sh/uv/): Python toolchain and dependencies
 - Node.js 20+ and [pnpm](https://pnpm.io/): frontend
 - [pre-commit](https://pre-commit.com/): `uv tool install pre-commit`
-- Docker: container images and, later, the full local environment
+- Docker with Compose v2: the local environment and the backend tests (PostgreSQL in testcontainers)
 
 ## Getting started
 
@@ -42,17 +44,32 @@ cd rsm-travel-planner
 pre-commit install   # installs the pre-commit and commit-msg hooks
 ```
 
-Configuration comes from environment variables; [.env.example](.env.example) lists all of them. Copy it to `.env` to run locally.
+Configuration comes from environment variables; [.env.example](.env.example) lists all of them. Copy it to `.env` first.
 
-The provider mock runs on its own; see [provider-mock/README.md](provider-mock/README.md) for its fixture catalogue and the control API used to reproduce failure scenarios:
+Everything in containers ([ADR-0024](docs/adr/0024-local-environment.md)):
 
 ```bash
 cp .env.example .env
-cd provider-mock
-uv run --env-file ../.env provider-mock   # http://127.0.0.1:4010/v1
+docker compose up --build
 ```
 
-_TBD: running the application and its dependencies._
+| Service | Address | Notes |
+| --- | --- | --- |
+| `api` | http://127.0.0.1:8000 | `/healthz`, `/readyz`, OpenAPI docs at `/api/docs` |
+| `provider-mock` | http://127.0.0.1:4010/v1 | Control API at `/_control`; see [provider-mock/README.md](provider-mock/README.md) |
+| `postgres` | 127.0.0.1:5432 | Credentials from `.env` |
+| `migrate` | | One-shot job; the API starts after it succeeds |
+
+Data is kept in named volumes across `docker compose down`; `docker compose down --volumes` deletes it.
+
+For development, run the dependencies in Compose and the API natively with reload; see [backend/README.md](backend/README.md):
+
+```bash
+docker compose up --detach postgres provider-mock
+cd backend
+uv run --env-file ../.env travel-planner-migrate
+uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_env --reload
+```
 
 ## Quality checks
 
@@ -63,10 +80,14 @@ _TBD: running the application and its dependencies._
 | Conventional Commits PR title | `.github/workflows/pr-title.yml` | CI |
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
 | Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
+| Backend: types, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run pytest` | CI |
+| Local environment starts from scratch and is ready | `docker compose up --build` | CI |
 
 ## Tests
 
 - **Provider mock** ([provider-mock/tests](provider-mock/tests)): the mock is checked against the unchanged contract with Schemathesis, and its guarantees (exactly one booking under concurrent identical requests, idempotent replay, outcomes that never reverse, durability across restarts, a booking committed before its response is lost) have dedicated tests. See [provider-mock/README.md](provider-mock/README.md#tests).
+
+- **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). The skeleton covers readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details and request ids.
 
 _TBD: application suites, priorities, coverage and limitations._
 
