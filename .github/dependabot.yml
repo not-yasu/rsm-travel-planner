@@ -1,4 +1,4 @@
-# Package ecosystems (uv, npm) are added as each component is scaffolded.
+# Package ecosystems are added as each component is scaffolded.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,3 +11,24 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /provider-mock
+    target-branch: develop
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      provider-mock:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /provider-mock
+    target-branch: develop
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
