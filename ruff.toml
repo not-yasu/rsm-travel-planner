@@ -23,7 +23,8 @@ select = [
 ]
 
 [lint.per-file-ignores]
-"**/tests/**" = ["S101"] # assert is how pytest works
+# assert is how pytest works; test fixtures use fake tokens.
+"**/tests/**" = ["S101", "S105", "S106"]
 
 [format]
 docstring-code-format = true
