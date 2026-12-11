@@ -1,3 +1,8 @@
+<!--
+Feature and fix PRs target `develop` and are squash-merged.
+Release promotions (`develop` → `main`) are titled `chore(release): vX.Y.Z` and use a merge commit.
+-->
+
 ## Summary
 
 <!-- What changes and why. -->
