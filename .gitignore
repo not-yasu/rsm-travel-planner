@@ -21,6 +21,8 @@ dist/
 .coverage.*
 coverage.xml
 htmlcov/
+# Local runtime data, such as trip documents (DOCUMENTS_DIR).
+var/
 
 # --- Node / frontend -----------------------------------------------------
 node_modules/

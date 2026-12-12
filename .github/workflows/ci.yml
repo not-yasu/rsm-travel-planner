@@ -153,6 +153,23 @@ jobs:
           done
           echo "booking still $status after 30 seconds" >&2
           exit 1
+      - name: The worker generates a trip document and the API serves it intact
+        run: |
+          api=http://127.0.0.1:8000/api
+          call() { curl --fail --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' "$@"; }
+          trip=$(call --data '{"name": "CI document", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "900.00", "currency": "USD"}}' "$api/trips" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          document=$(call --request POST "$api/trips/$trip/documents" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          for attempt in $(seq 1 30); do
+            call "$api/trips/$trip/documents/$document" > document.json
+            status=$(python3 -c 'import json; print(json.load(open("document.json"))["status"])')
+            if [ "$status" = ready ]; then break; fi
+            sleep 1
+          done
+          [ "$status" = ready ] || { echo "document still $status after 30 seconds" >&2; exit 1; }
+          call "$api/trips/$trip/documents/$document/file" --output document.pdf
+          head -c 5 document.pdf | grep -q '%PDF-'
+          # The file served is the one recorded as ready.
+          python3 -c 'import hashlib, json; assert hashlib.sha256(open("document.pdf", "rb").read()).hexdigest() == json.load(open("document.json"))["sha256"]'
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

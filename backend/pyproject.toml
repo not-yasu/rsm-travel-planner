@@ -7,6 +7,7 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.167.0",
+    "fpdf2>=2.8",
     "httpx2>=2.18.1",
     "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.1.10",
@@ -28,6 +29,7 @@ build-backend = "uv_build"
 dev = [
     "import-linter>=2.17",
     "mypy>=2.4.1",
+    "pypdf>=5",
     "pytest>=9.2.0",
     "testcontainers[postgres]>=4.15.0",
 ]
@@ -59,6 +61,7 @@ root_package = "travel_planner"
 name = "Modules depend only on the modules below them"
 type = "layers"
 layers = [
+    "travel_planner.documents",
     "travel_planner.bookings | travel_planner.search",
     "travel_planner.trips",
     "travel_planner.access | travel_planner.provider | travel_planner.jobs",
@@ -67,7 +70,12 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "A module's tables and internals are private to it"
 type = "forbidden"
-source_modules = ["travel_planner.trips", "travel_planner.search", "travel_planner.bookings"]
+source_modules = [
+    "travel_planner.trips",
+    "travel_planner.search",
+    "travel_planner.bookings",
+    "travel_planner.documents",
+]
 forbidden_modules = [
     "travel_planner.access.api",
     "travel_planner.access.models",
@@ -77,9 +85,21 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "Bookings are used only through what the module exports"
+type = "forbidden"
+source_modules = ["travel_planner.documents"]
+forbidden_modules = [
+    "travel_planner.bookings.api",
+    "travel_planner.bookings.budget",
+    "travel_planner.bookings.models",
+    "travel_planner.bookings.service",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "Trips are used only through what the module exports"
 type = "forbidden"
-source_modules = ["travel_planner.search", "travel_planner.bookings"]
+source_modules = ["travel_planner.search", "travel_planner.bookings", "travel_planner.documents"]
 forbidden_modules = [
     "travel_planner.trips.api",
     "travel_planner.trips.items",

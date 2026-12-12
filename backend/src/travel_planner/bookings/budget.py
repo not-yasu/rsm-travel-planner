@@ -110,27 +110,82 @@ def line(item: trips.Item, booking: BookingRecord | None, now: datetime) -> Line
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """One booking attempt as it stands, for summaries of the trip."""
+
+    item_id: uuid.UUID
+    title: str
+    attempt: int
+    status: str
+    client_reference: str
+    provider_booking_id: str | None
+    accepted_price: Decimal
+    failure_message: str | None
+    needs_review: bool
+    created_at: datetime
+
+
+async def budget_in(session: AsyncSession, plan: trips.Plan) -> Budget:
+    """The costs of a trip read in the caller's transaction; it has authorized the reader.
+
+    Open that transaction with ``consistent_reads`` so the items in ``plan`` and the
+    bookings read here describe the same moment.
+    """
+    holding = {
+        booking.item_id: booking
+        for booking in await session.scalars(
+            select(BookingRecord).where(
+                BookingRecord.trip_id == plan.trip_id, BookingRecord.status.in_(HOLDING)
+            )
+        )
+    }
+    now: datetime = (await session.execute(select(func.now()))).scalar_one()
+    return Budget(
+        trip_id=plan.trip_id,
+        as_of=now,
+        budget=plan.budget,
+        travelers=plan.travelers,
+        lines=[line(item, holding.get(item.id), now) for item in plan.items],
+    )
+
+
+async def attempts_in(session: AsyncSession, trip_id: uuid.UUID) -> list[Attempt]:
+    """Every booking attempt of the trip, oldest first, in the caller's transaction."""
+    records = await session.scalars(
+        select(BookingRecord)
+        .where(BookingRecord.trip_id == trip_id)
+        .order_by(BookingRecord.created_at, BookingRecord.id)
+    )
+    return [
+        Attempt(
+            item_id=record.item_id,
+            title=str(record.offer.get("title", record.offer_id)),
+            attempt=record.attempt,
+            status=record.status,
+            client_reference=record.client_reference,
+            provider_booking_id=record.provider_booking_id,
+            accepted_price=record.accepted_price,
+            failure_message=record.failure_message,
+            needs_review=record.needs_review,
+            created_at=record.created_at,
+        )
+        for record in records
+    ]
+
+
+async def consistent_reads(session: AsyncSession) -> None:
+    """Make every read of the session's transaction see the same snapshot.
+
+    Items and bookings are then read as of one moment: a booking confirmed in between
+    can neither be counted twice nor missed. Read-only use cannot fail to serialize.
+    """
+    await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
 async def get_budget(sessions: Sessions, user: User, trip_id: uuid.UUID) -> Budget:
     """The trip's costs as of one consistent moment."""
     async with sessions() as session:
-        # Items and bookings from the same snapshot: a booking confirmed in between can
-        # neither be counted twice nor missed.
-        await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        await consistent_reads(session)
         await access.authorize(session, user, trip_id, Action.READ_TRIP)
-        plan = await trips.plan(session, trip_id)
-        holding = {
-            booking.item_id: booking
-            for booking in await session.scalars(
-                select(BookingRecord).where(
-                    BookingRecord.trip_id == trip_id, BookingRecord.status.in_(HOLDING)
-                )
-            )
-        }
-        now: datetime = (await session.execute(select(func.now()))).scalar_one()
-        return Budget(
-            trip_id=trip_id,
-            as_of=now,
-            budget=plan.budget,
-            travelers=plan.travelers,
-            lines=[line(item, holding.get(item.id), now) for item in plan.items],
-        )
+        return await budget_in(session, await trips.plan(session, trip_id))

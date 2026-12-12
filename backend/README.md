@@ -38,6 +38,8 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | `BOOKING_RETRY_MAX_SECONDS` | `300` | The longest wait between those checks. |
 | `BOOKING_RECONCILE_DAYS` | `7` | How long the creating request may be repeated: the provider's retention of idempotency keys. |
 | `WORKER_POLL_SECONDS` | `1` | How often an idle worker looks for due jobs. |
+| `DOCUMENTS_DIR` | `var/documents` | Where trip documents are stored. The API and the worker must share it. |
+| `DOCUMENT_MAX_TRIES` | `5` | Attempts to store a document's file before the document is reported as failed. |
 | `SESSION_COOKIE_SECURE` | `true` | Sends the session cookie over HTTPS only; `false` only for local development over HTTP. |
 
 ## Operational behavior
@@ -177,12 +179,30 @@ A booking is one attempt to book an itinerary item at terms the user accepted ([
 
 Jobs live in the `jobs` table ([ADR-0006](../docs/adr/0006-postgres-job-queue.md), [queue.py](src/travel_planner/jobs/queue.py)): added in the same transaction as the booking, claimed with `FOR UPDATE SKIP LOCKED` under a 60-second lease, and taken over by another worker when the lease of a dead one runs out.
 
+## Documents
+
+A trip document is a PDF summary of the trip at one moment: itinerary, costs and booking statuses ([ADR-0015](../docs/adr/0015-trip-documents.md), [ADR-0033](../docs/adr/0033-document-generation.md)).
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `POST /api/trips/{id}/documents` | Editors | 202 with the document `waiting`; 200 with the same document if one with the same content is still being generated. |
+| `GET /api/trips/{id}/documents` | Participants | Every document, newest first, with its status: `waiting`, `in_progress`, `ready` or `failed`. |
+| `GET /api/trips/{id}/documents/{document}` | Participants | One document. |
+| `POST /api/trips/{id}/documents/{document}/retry` | Editors | Generates a failed document again from the same snapshot (202). |
+| `GET /api/trips/{id}/documents/{document}/file` | Participants | The PDF, only when ready and only if the stored file matches its recorded SHA-256. |
+
+- **Frozen when requested.** The request reads the trip, items, costs and bookings in one consistent snapshot and stores it with the document. Later edits never change it; the PDF prints the moment, the trip version and a fingerprint of the content.
+- **Ready means the whole file is stored.** The worker renders the snapshot, writes it under a temporary name, flushes it to disk and renames it into place; only then is the document marked ready with the file's checksum and size. A worker killed in between leaves the document in progress, and its job is taken over after the lease.
+- **Failures are visible and retryable.** A file that cannot be stored is tried again with growing waits; after `DOCUMENT_MAX_TRIES` the document is `failed` with the cause and can be retried.
+- **Damaged files are repaired.** A download whose file is missing or does not match its checksum is refused (503 `document_unavailable`) and the document is generated again from its snapshot. Rendering is deterministic, so the new file is byte for byte the original.
+- **Orphans are swept.** Every hour each worker deletes partial files and files no document refers to, once they are an hour old.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0007 -m "add documents"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0008 -m "add live updates"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -201,6 +221,7 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four `travel-planner-migrate` processes started at once all succeed and leave one version row.
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
 - `test_bookings.py`: the API, a worker and the provider mock as its own process. Also the budget: confirmed, in-progress and estimated amounts told apart, confirmed amounts that do not follow provider prices, unknown outcomes counted, accepted terms copied to the item, rounding of shares and percentages. A request sends nothing by itself and is confirmed by the worker; changed or unavailable terms request nothing; a price changing before the provider accepts; repeated and simultaneous requests and simultaneous workers for one item ending in one provider booking; a response lost after the provider committed (unknown, then reconciled); an outage of any length never becoming success or failure; a rate limit and the growing waits; pending outcomes that confirm or fail; every retry under the one stored key, checked by replaying it against the provider; nothing sent after the key retention; a real worker process killed mid-booking and resumed by another; one booking confirmed and another failed; held items; a removal racing a booking; permissions.
+- `test_documents.py`: documents generated in the background with a visible status; repeated and simultaneous requests; edits after the request not reaching the document; deterministic rendering; a worker killed while writing; storage that fails until the document is failed, then a retry; deleted, truncated and altered files refused and regenerated byte for byte; the sweep of unreferenced files; permissions.
 - `test_money.py`: the rounding rules, with every split of every total up to 30.00 among 1 to 20 travelers adding up exactly.
 - `test_jobs.py`: the queue on PostgreSQL: a job existing only if its transaction commits, five workers racing for one job, a dead worker's job taken over after its lease, a worker that lost its lease unable to end the job, retries that do not count as failures, backoff and parking after repeated errors, keys that prevent duplicates.
 - `test_itinerary.py`: against the provider mock running as its own process, with failures injected through its control API. Items carry the provider's schedule and price; the same offer added by six editors at once becomes one item; different offers added at once never conflict; an unavailable, rate-limited, too-slow or unreachable provider gets a prompt 503 and saves nothing; viewers and nonparticipants change nothing; eight simultaneous moves or removals of one item, of which exactly one is saved; items removed by someone else; every warning; a refresh that reports a changed price.

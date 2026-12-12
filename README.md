@@ -82,7 +82,7 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
 | Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
 | Backend: types, module boundaries, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run lint-imports && uv run pytest` | CI |
-| Local environment starts from scratch, is ready, signs a test user in, searches the provider mock and has the worker confirm a booking | `docker compose up --build` | CI |
+| Local environment starts from scratch, is ready, signs a test user in, searches the provider mock, has the worker confirm a booking and generate a document that the API then serves | `docker compose up --build` | CI |
 
 ## Tests
 

@@ -10,7 +10,16 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 
-from travel_planner import access, bookings, health, jobs, migrations, search, trips
+from travel_planner import (
+    access,
+    bookings,
+    documents,
+    health,
+    jobs,
+    migrations,
+    search,
+    trips,
+)
 from travel_planner.config import Settings
 from travel_planner.db import Sessions, create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
@@ -39,6 +48,16 @@ def _bookings(
     )
 
 
+def _documents(settings: Settings, sessions: Sessions) -> documents.Documents:
+    return documents.Documents(
+        sessions,
+        documents.LocalStorage(settings.documents_dir),
+        max_tries=settings.document_max_tries,
+        retry_base_seconds=settings.booking_retry_base_seconds,
+        retry_max_seconds=settings.booking_retry_max_seconds,
+    )
+
+
 def create_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -49,6 +68,7 @@ def create_app(settings: Settings) -> FastAPI:
         provider = _provider(settings)
         app.state.provider = provider
         app.state.bookings = _bookings(settings, app.state.sessions, provider)
+        app.state.documents = _documents(settings, app.state.sessions)
         app.state.searches = search.Searches(
             app.state.sessions, provider, ttl_seconds=settings.search_ttl_seconds
         )
@@ -76,6 +96,7 @@ def create_app(settings: Settings) -> FastAPI:
     api.include_router(trips.router)
     api.include_router(search.router)
     api.include_router(bookings.router)
+    api.include_router(documents.router)
     app.include_router(api)
     return app
 
@@ -118,8 +139,14 @@ async def worker_for(settings: Settings) -> AsyncIterator[jobs.Worker]:
     provider = _provider(settings)
     try:
         sessions = session_factory(engine)
-        handlers = _bookings(settings, sessions, provider).handlers()
-        yield jobs.Worker(sessions, handlers, poll_seconds=settings.worker_poll_seconds)
+        trip_documents = _documents(settings, sessions)
+        handlers = _bookings(settings, sessions, provider).handlers() | trip_documents.handlers()
+        yield jobs.Worker(
+            sessions,
+            handlers,
+            poll_seconds=settings.worker_poll_seconds,
+            chores=trip_documents.chores(),
+        )
     finally:
         await provider.aclose()
         await engine.dispose()

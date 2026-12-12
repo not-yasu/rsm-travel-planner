@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import cast
 
@@ -36,10 +36,18 @@ class ItemView:
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """What a trip's costs are computed from, read in the caller's transaction."""
+    """A trip's details and items as of the caller's transaction: what its costs and
+    documents are computed from."""
 
-    budget: Decimal
+    trip_id: uuid.UUID
+    name: str
+    destinations: list[str]
+    start_date: date
+    end_date: date
     travelers: int
+    budget: Decimal
+    # The version of the trip's own details; items have their own versions.
+    version: int
     items: list[Item]
 
 
@@ -210,10 +218,20 @@ async def accept_terms(
 
 
 async def plan(session: AsyncSession, trip_id: uuid.UUID) -> Plan:
-    """The budget, travelers and items of a trip; the caller has authorized the reader."""
+    """The trip's details and items; the caller has authorized the reader."""
     trip = await session.get_one(TripRecord, trip_id)
     records = await _records(session, trip_id)
-    return Plan(trip.budget, trip.travelers, [_item(record) for record in records])
+    return Plan(
+        trip_id=trip.id,
+        name=trip.name,
+        destinations=list(trip.destinations),
+        start_date=trip.start_date,
+        end_date=trip.end_date,
+        travelers=trip.travelers,
+        budget=trip.budget,
+        version=trip.version,
+        items=[_item(record) for record in records],
+    )
 
 
 async def _records(session: AsyncSession, trip_id: uuid.UUID) -> list[ItineraryItemRecord]:
