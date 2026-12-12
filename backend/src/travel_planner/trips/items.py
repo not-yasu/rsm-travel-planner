@@ -85,6 +85,7 @@ def _item(record: ItineraryItemRecord) -> Item:
         version=record.version,
         updated_at=record.updated_at,
         updated_by=record.updated_by,
+        held=record.held,
     )
 
 
@@ -135,6 +136,46 @@ def _item_not_found() -> Problem:
         404,
         "That item is not in the itinerary; someone may have removed it.",
         code="item_not_found",
+    )
+
+
+def _held() -> Problem:
+    return Problem(
+        409,
+        "This item has a booking in progress or confirmed, so it cannot be removed or "
+        "re-quoted. See the trip's bookings.",
+        code="item_booked",
+    )
+
+
+async def find_item(session: AsyncSession, trip_id: uuid.UUID, item_id: uuid.UUID) -> Item | None:
+    """The item, in the caller's transaction; None if the trip has no such item."""
+    record = await _find(session, trip_id, item_id)
+    return None if record is None else _item(record)
+
+
+async def hold_item(session: AsyncSession, trip_id: uuid.UUID, item_id: uuid.UUID) -> Item | None:
+    """Mark the item as having a booking, in the caller's transaction.
+
+    Locks its row until that transaction ends, so two bookings of one item are decided
+    one after the other, and a removal waiting on the row then finds it held.
+    """
+    record: ItineraryItemRecord | None = await session.scalar(
+        select(ItineraryItemRecord)
+        .where(ItineraryItemRecord.id == item_id, ItineraryItemRecord.trip_id == trip_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if record is None:
+        return None
+    record.held = True
+    return _item(record)
+
+
+async def release_item(session: AsyncSession, item_id: uuid.UUID) -> None:
+    """Undo ``hold_item``: nothing is booked. A removed item is ignored."""
+    await session.execute(
+        update(ItineraryItemRecord).where(ItineraryItemRecord.id == item_id).values(held=False)
     )
 
 
@@ -345,10 +386,16 @@ async def remove_item(
                 ItineraryItemRecord.id == item_id,
                 ItineraryItemRecord.trip_id == trip_id,
                 ItineraryItemRecord.version == expected_version,
+                # Checked in the statement itself: a booking requested at the same
+                # moment either sees the item gone or stops this.
+                ItineraryItemRecord.held.is_(False),
             )
             .returning(ItineraryItemRecord.id)
         )
         if removed is None:
+            current = await _find(session, trip_id, item_id)
+            if current is not None and current.held and current.version == expected_version:
+                raise _held()
             raise await _lost_the_race(session, trip_id, item_id)
 
 
@@ -371,6 +418,8 @@ async def refresh_item(
         record = await _find(session, trip_id, item_id)
         if record is None:
             raise _item_not_found()
+        if record.held:
+            raise _held()
         before = _item(record)
 
     try:
@@ -383,7 +432,11 @@ async def refresh_item(
         await access.authorize(session, user, trip_id, Action.EDIT_ITINERARY)
         refreshed = await session.scalar(
             update(ItineraryItemRecord)
-            .where(ItineraryItemRecord.id == item_id, ItineraryItemRecord.trip_id == trip_id)
+            .where(
+                ItineraryItemRecord.id == item_id,
+                ItineraryItemRecord.trip_id == trip_id,
+                ItineraryItemRecord.held.is_(False),
+            )
             .values(
                 **terms,
                 quoted_at=func.now(),
@@ -393,9 +446,11 @@ async def refresh_item(
             )
             .returning(ItineraryItemRecord.id)
         )
-        record = await _find(session, trip_id, item_id) if refreshed is not None else None
+        record = await _find(session, trip_id, item_id)
         if record is None:
             raise _item_not_found()
+        if refreshed is None:
+            raise _held()
         view = await _view(session, record)
         changed = [name for name in _COMPARED if getattr(view.item, name) != getattr(before, name)]
         return view, changed

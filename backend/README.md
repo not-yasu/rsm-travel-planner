@@ -19,6 +19,7 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | --- | --- |
 | `travel-planner-api` | API server (the image's default command). |
 | `travel-planner-migrate` | Applies pending migrations and exits. |
+| `travel-planner-worker` | Runs background jobs: sends booking requests to the provider and follows them to an outcome. Any number can run; stopping or killing one loses nothing. |
 | `travel-planner-seed` | Creates or updates the test users and exits. Refuses to run unless `AUTH_DEV_LOGIN` is enabled. |
 
 | Variable | Default | Meaning |
@@ -33,6 +34,10 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | `PROVIDER_TOKEN` | required by the API | Bearer token for the provider. The migration and seed commands do not need it. |
 | `PROVIDER_TIMEOUT_SECONDS` | `5` | How long a provider call may take before it is reported as unavailable. |
 | `SEARCH_TTL_SECONDS` | `60` | How long a stored search answers the same query for the same trip. |
+| `BOOKING_RETRY_BASE_SECONDS` | `5` | First wait before a booking without a known outcome is checked again; it doubles each time. |
+| `BOOKING_RETRY_MAX_SECONDS` | `300` | The longest wait between those checks. |
+| `BOOKING_RECONCILE_DAYS` | `7` | How long the creating request may be repeated: the provider's retention of idempotency keys. |
+| `WORKER_POLL_SECONDS` | `1` | How often an idle worker looks for due jobs. |
 | `SESSION_COOKIE_SECURE` | `true` | Sends the session cookie over HTTPS only; `false` only for local development over HTTP. |
 
 ## Operational behavior
@@ -95,7 +100,7 @@ A trip has a name, one or more destinations in order, a start and an end date, a
   - with a version that is no longer current: 412 (`version_conflict`), with the trip as it is now in `current`, who changed it, and its `ETag`. Nothing of the refused change is saved;
   - the comparison and the write are one `UPDATE ... WHERE version = :expected`, so of several simultaneous changes to the same version exactly one is saved.
 - **The organizer** is the creator and cannot be changed or removed (409 `organizer_is_fixed`); the database also allows only one organizer row per trip.
-- **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`; `search` sits above `trips` in the same way. `uv run lint-imports` checks it.
+- **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`; `search` and `bookings` sit above `trips` in the same way, and `jobs` below everything. `uv run lint-imports` checks it.
 
 ## Itinerary
 
@@ -142,12 +147,33 @@ A search asks the provider for the options of one category and stores the answer
 - **Ranking** ([ADR-0014](../docs/adr/0014-search-relevance.md), [ranking.py](src/travel_planner/search/ranking.py)). Unavailable offers are left out and counted. The rest are ordered: not yet in the itinerary, within the remaining budget, without a schedule conflict, cheaper. Each result lists its `reasons`, and the order is recomputed on every read from the current itinerary and budget.
 - Answers are kept for 24 hours.
 
+## Bookings
+
+A booking is one attempt to book an itinerary item at terms the user accepted ([ADR-0010](../docs/adr/0010-booking-intents.md), [ADR-0031](../docs/adr/0031-booking-flow-and-worker.md)). The API records the request; the worker (`travel-planner-worker`) talks to the provider.
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `POST /api/trips/{id}/items/{item}/bookings` | Editors | `{"revision", "price"}`: the terms on screen. 202 with the booking as `requested`; 200 with the existing booking if the item already has one in progress or confirmed. |
+| `GET /api/trips/{id}/bookings` | Participants | Every attempt with its own outcome, explanation and next steps. |
+| `GET /api/trips/{id}/bookings/{booking}` | Participants | One booking with its history. |
+| `POST /api/trips/{id}/bookings/{booking}/check` | Editors | Has an unresolved booking checked now instead of at its next retry. |
+
+- **Current terms first.** The request reads the provider's current terms. If the option is unavailable (409 `offer_unavailable`) or its revision or price are not the ones sent (409 `terms_changed`, with the current ones), nothing is requested. The provider checks them again, atomically, when the worker sends the booking.
+- **Statuses.** In progress: `requested`, `submitting`, `pending` (the provider accepted it and has not decided), `unknown` (a request was sent and no answer arrived: it may or may not be booked). Final: `confirmed`, `failed` (the provider accepted and then could not complete it), `rejected` (no longer available), `needs_confirmation` (the terms changed before the provider accepted). Only `confirmed` has `booked: true` and `price_status: "confirmed"`.
+- **Unknown is never guessed.** It becomes `confirmed` or `failed` only when a provider response says so. The worker looks the booking up by its reference and repeats the same request with the same idempotency key, with growing waits, for seven days. After that the request is never sent again; if a lookup settles nothing the booking keeps its status and is flagged `needs_review`.
+- **No duplicates.** The reference (`trip-{trip}-item-{item}-attempt-{n}`) and the idempotency key are stored with the request before anything is sent, so every retry and every worker sends the same ones. One item has at most one booking in progress or confirmed.
+- **Each booking has its own outcome.** One failing changes nothing about another that was confirmed. A new attempt after a failure is a new booking with a new reference and key, requested by a person.
+- **Held items.** An item with a booking in progress or confirmed is `held`: removing or re-quoting it is 409 (`item_booked`). A booking that booked nothing releases it.
+- **History.** Every change of status is appended with its cause and never rewritten.
+
+Jobs live in the `jobs` table ([ADR-0006](../docs/adr/0006-postgres-job-queue.md), [queue.py](src/travel_planner/jobs/queue.py)): added in the same transaction as the booking, claimed with `FOR UPDATE SKIP LOCKED` under a 60-second lease, and taken over by another worker when the lease of a dead one runs out.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0006 -m "add bookings"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0007 -m "add documents"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -165,6 +191,8 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_health.py`: liveness without a database; readiness with an unreachable database, before migrations, when current, and after a newer release migrated the schema.
 - `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four `travel-planner-migrate` processes started at once all succeed and leave one version row.
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
+- `test_bookings.py`: the API, a worker and the provider mock as its own process. A request sends nothing by itself and is confirmed by the worker; changed or unavailable terms request nothing; a price changing before the provider accepts; repeated and simultaneous requests and simultaneous workers for one item ending in one provider booking; a response lost after the provider committed (unknown, then reconciled); an outage of any length never becoming success or failure; a rate limit and the growing waits; pending outcomes that confirm or fail; every retry under the one stored key, checked by replaying it against the provider; nothing sent after the key retention; a real worker process killed mid-booking and resumed by another; one booking confirmed and another failed; held items; a removal racing a booking; permissions.
+- `test_jobs.py`: the queue on PostgreSQL: a job existing only if its transaction commits, five workers racing for one job, a dead worker's job taken over after its lease, a worker that lost its lease unable to end the job, retries that do not count as failures, backoff and parking after repeated errors, keys that prevent duplicates.
 - `test_itinerary.py`: against the provider mock running as its own process, with failures injected through its control API. Items carry the provider's schedule and price; the same offer added by six editors at once becomes one item; different offers added at once never conflict; an unavailable, rate-limited, too-slow or unreachable provider gets a prompt 503 and saves nothing; viewers and nonparticipants change nothing; eight simultaneous moves or removals of one item, of which exactly one is saved; items removed by someone else; every warning; a refresh that reports a changed price.
 - `test_itinerary_rules.py`: the warning rules and position arithmetic as pure functions, including which categories conflict and 300 splits of the same gap.
 - `test_search.py`: against the provider mock process. Price, schedule, availability and restrictions labelled as estimates; defaults taken from the trip; one supplier failing or timing out leaves the others' results listed and names it; no matches is `empty`, not a failure; no supplier answering, a rate limit, a provider slower than the timeout or unreachable is a prompt 503 that stores nothing; a stored answer reused by another participant from another process and not across trips or after its window; a partial answer not reused; six identical searches at once sharing one provider call; answers deleted after a day; ranking against the itinerary and budget; nonparticipants unable to tell a search from a missing one.

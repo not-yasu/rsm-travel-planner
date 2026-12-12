@@ -51,6 +51,8 @@ class Item:
     version: int
     updated_at: datetime
     updated_by: uuid.UUID
+    # A booking of it is in progress or confirmed; it cannot be removed or re-quoted.
+    held: bool = False
 
 
 @dataclass(frozen=True, slots=True)

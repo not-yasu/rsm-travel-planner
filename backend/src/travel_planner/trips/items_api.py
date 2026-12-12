@@ -56,6 +56,8 @@ class ItemOut(BaseModel):
     valid_until: AwareDatetime
     restrictions: list[str]
     quoted_at: AwareDatetime
+    # A booking of it is in progress or confirmed: it cannot be removed or re-quoted.
+    held: bool
     # Send it back as If-Match ("<version>") when moving or removing the item.
     version: int
     updated_at: AwareDatetime
@@ -82,6 +84,7 @@ class ItemOut(BaseModel):
             valid_until=item.valid_until,
             restrictions=list(item.restrictions),
             quoted_at=item.quoted_at,
+            held=item.held,
             version=item.version,
             updated_at=item.updated_at,
             updated_by=UserRef.model_validate(view.updated_by),
@@ -171,6 +174,9 @@ _edit_errors: _Responses = {
     **_read_errors,
     403: {"description": "Viewers cannot edit the itinerary."},
 }
+_held_errors: _Responses = {
+    409: {"description": "The item has a booking in progress or confirmed (`item_booked`)."},
+}
 _version_errors: _Responses = {
     **_edit_errors,
     412: {"description": "The item changed since you read it; `current` is its state now."},
@@ -243,7 +249,11 @@ async def move_item(
     return ItemOut.of(view)
 
 
-@router.delete("/trips/{trip_id}/items/{item_id}", status_code=204, responses=_version_errors)
+@router.delete(
+    "/trips/{trip_id}/items/{item_id}",
+    status_code=204,
+    responses={**_version_errors, **_held_errors},
+)
 async def remove_item(
     trip_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -265,7 +275,8 @@ async def remove_item(
 
 
 @router.post(
-    "/trips/{trip_id}/items/{item_id}/quote", responses={**_edit_errors, **_provider_errors}
+    "/trips/{trip_id}/items/{item_id}/quote",
+    responses={**_edit_errors, **_held_errors, **_provider_errors},
 )
 async def refresh_item(
     trip_id: uuid.UUID, item_id: uuid.UUID, user: CurrentUser, request: Request, response: Response

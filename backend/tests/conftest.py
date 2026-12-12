@@ -29,7 +29,7 @@ from testcontainers.community.postgres import PostgresContainer
 
 from travel_planner import access, migrations
 from travel_planner.access.api import CSRF_HEADER
-from travel_planner.app import create_app
+from travel_planner.app import create_app, worker_for
 from travel_planner.config import Settings
 from travel_planner.observability import configure_logging
 
@@ -96,6 +96,24 @@ def run_sql(database_url: str, statement: str, **parameters: Any) -> list[Any]:
             await engine.dispose()
 
     return asyncio.run(run())
+
+
+def work(database_url: str, **settings: Any) -> int:
+    """Run a worker, as its own process would, until no job is due. How many it ran."""
+
+    async def run() -> int:
+        ran = 0
+        async with worker_for(Settings(database_url=database_url, **settings)) as worker:
+            while await worker.run_once():
+                ran += 1
+        return ran
+
+    return asyncio.run(run())
+
+
+def make_jobs_due(database_url: str) -> None:
+    """Skip the wait before queued jobs run again, instead of sleeping through a backoff."""
+    run_sql(database_url, "UPDATE jobs SET run_at = now() WHERE status = 'queued'")
 
 
 @pytest.fixture

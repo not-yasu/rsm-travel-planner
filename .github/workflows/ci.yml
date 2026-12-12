@@ -135,6 +135,24 @@ jobs:
             --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
             --data '{"category": "accommodation"}' "http://127.0.0.1:8000/api/trips/$trip/searches" \
             | python3 -c 'import json, sys; search = json.load(sys.stdin); assert search["outcome"] == "complete" and search["results"], search'
+      - name: The worker books an item through the provider mock
+        run: |
+          api=http://127.0.0.1:8000/api
+          call() { curl --fail --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' "$@"; }
+          trip=$(call --data '{"name": "CI booking", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "900.00", "currency": "USD"}}' "$api/trips" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          offer=$(call --data '{"category": "accommodation"}' "$api/trips/$trip/searches" | python3 -c 'import json, sys; print(json.load(sys.stdin)["results"][0]["offer_id"])')
+          call --data "{\"offer_id\": \"$offer\"}" "$api/trips/$trip/items" > item.json
+          item=$(python3 -c 'import json; print(json.load(open("item.json"))["id"])')
+          terms=$(python3 -c 'import json; item = json.load(open("item.json")); print(json.dumps({"revision": item["revision"], "price": item["price"]}))')
+          booking=$(call --data "$terms" "$api/trips/$trip/items/$item/bookings" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          # The request only records the intent; the worker service confirms it.
+          for attempt in $(seq 1 30); do
+            status=$(call "$api/trips/$trip/bookings/$booking" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])')
+            if [ "$status" = confirmed ]; then exit 0; fi
+            sleep 1
+          done
+          echo "booking still $status after 30 seconds" >&2
+          exit 1
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

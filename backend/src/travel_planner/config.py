@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     provider_timeout_seconds: float = Field(default=5, gt=0)
     # How long a stored search answers the same query for the same trip (ADR-0013).
     search_ttl_seconds: int = Field(default=60, ge=0)
+    # Bookings whose outcome is not known are retried with the same idempotency key:
+    # first after the base delay, doubling up to the maximum, for as many days as
+    # the provider is known to keep keys (ADR-0010).
+    booking_retry_base_seconds: float = Field(default=5, gt=0)
+    booking_retry_max_seconds: float = Field(default=300, gt=0)
+    booking_reconcile_days: int = Field(default=7, gt=0)
+    # How often an idle worker looks for due jobs.
+    worker_poll_seconds: float = Field(default=1, gt=0)
     # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
     auth_dev_login: bool = False
     session_ttl_hours: int = Field(default=168, gt=0)
