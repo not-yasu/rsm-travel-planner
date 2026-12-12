@@ -28,9 +28,12 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-def create_engine(database_url: str) -> AsyncEngine:
+def create_engine(database_url: str, *, read_only: bool = False) -> AsyncEngine:
+    """A connection pool. With ``read_only``, PostgreSQL itself rejects every write made
+    through it: each transaction starts read-only (ADR-0034)."""
     # pool_pre_ping replaces connections the database closed (restarts, failovers).
-    return create_async_engine(database_url, pool_pre_ping=True)
+    connect_args = {"server_settings": {"default_transaction_read_only": "on"}} if read_only else {}
+    return create_async_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
 
 
 def session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

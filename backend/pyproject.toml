@@ -5,10 +5,12 @@ description = "Travel planner backend"
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.20",
     "asyncpg>=0.32.0",
     "fastapi>=0.167.0",
     "fpdf2>=2.8",
     "httpx2>=2.18.1",
+    "mcp>=2.3",
     "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
@@ -47,7 +49,9 @@ exclude = ["src/travel_planner/migrations/versions/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config"]
+# Model-backed evaluations cost money and run only on request: `pytest -m model` (ADR-0021).
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not model"]
+markers = ["model: calls the real model; needs ANTHROPIC_API_KEY and costs money"]
 xfail_strict = true
 # A test stuck longer than this dumps every thread's traceback, so a hang in CI is diagnosable.
 faulthandler_timeout = 120
@@ -68,7 +72,7 @@ root_package = "travel_planner"
 name = "Modules depend only on the modules below them"
 type = "layers"
 layers = [
-    "travel_planner.documents",
+    "travel_planner.assistant | travel_planner.documents",
     "travel_planner.bookings | travel_planner.search",
     "travel_planner.trips",
     "travel_planner.access | travel_planner.provider | travel_planner.jobs",
@@ -82,6 +86,7 @@ source_modules = [
     "travel_planner.search",
     "travel_planner.bookings",
     "travel_planner.documents",
+    "travel_planner.assistant",
 ]
 forbidden_modules = [
     "travel_planner.access.api",
@@ -94,7 +99,7 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "Bookings are used only through what the module exports"
 type = "forbidden"
-source_modules = ["travel_planner.documents"]
+source_modules = ["travel_planner.documents", "travel_planner.assistant"]
 forbidden_modules = [
     "travel_planner.bookings.api",
     "travel_planner.bookings.budget",
@@ -106,7 +111,12 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "Trips are used only through what the module exports"
 type = "forbidden"
-source_modules = ["travel_planner.search", "travel_planner.bookings", "travel_planner.documents"]
+source_modules = [
+    "travel_planner.search",
+    "travel_planner.bookings",
+    "travel_planner.documents",
+    "travel_planner.assistant",
+]
 forbidden_modules = [
     "travel_planner.trips.api",
     "travel_planner.trips.items",
@@ -115,4 +125,11 @@ forbidden_modules = [
     "travel_planner.trips.models",
     "travel_planner.trips.service",
 ]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "The assistant cannot start work: bookings and documents begin as queued jobs"
+type = "forbidden"
+source_modules = ["travel_planner.assistant"]
+forbidden_modules = ["travel_planner.jobs"]
 allow_indirect_imports = true

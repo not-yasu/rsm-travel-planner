@@ -15,6 +15,20 @@ x-backend: &backend
     SESSION_COOKIE_SECURE: "false"
     SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
 
+# What the API and the worker share.
+x-app-environment: &app-environment
+  <<: *backend-environment
+  PROVIDER_BASE_URL: http://provider-mock:4010/v1
+  PROVIDER_TOKEN: ${PROVIDER_TOKEN:?set it in .env}
+  PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-5}
+  SEARCH_TTL_SECONDS: ${SEARCH_TTL_SECONDS:-60}
+  BOOKING_RETRY_BASE_SECONDS: ${BOOKING_RETRY_BASE_SECONDS:-5}
+  BOOKING_RETRY_MAX_SECONDS: ${BOOKING_RETRY_MAX_SECONDS:-300}
+  BOOKING_RECONCILE_DAYS: ${BOOKING_RECONCILE_DAYS:-7}
+  WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+  DOCUMENTS_DIR: /data/documents
+  DOCUMENT_MAX_TRIES: ${DOCUMENT_MAX_TRIES:-5}
+
 services:
   postgres:
     image: postgres:18.7-alpine
@@ -55,19 +69,15 @@ services:
 
   api:
     <<: *backend
-    environment: &api-environment
-      <<: *backend-environment
+    environment:
+      <<: *app-environment
       API_HOST: 0.0.0.0
-      PROVIDER_BASE_URL: http://provider-mock:4010/v1
-      PROVIDER_TOKEN: ${PROVIDER_TOKEN:?set it in .env}
-      PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-5}
-      SEARCH_TTL_SECONDS: ${SEARCH_TTL_SECONDS:-60}
-      BOOKING_RETRY_BASE_SECONDS: ${BOOKING_RETRY_BASE_SECONDS:-5}
-      BOOKING_RETRY_MAX_SECONDS: ${BOOKING_RETRY_MAX_SECONDS:-300}
-      BOOKING_RECONCILE_DAYS: ${BOOKING_RECONCILE_DAYS:-7}
-      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
-      DOCUMENTS_DIR: /data/documents
-      DOCUMENT_MAX_TRIES: ${DOCUMENT_MAX_TRIES:-5}
+      # Only the API runs the assistant; the worker never gets the key.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-opus-5-5}
+      ASSISTANT_EFFORT: ${ASSISTANT_EFFORT:-medium}
+      ASSISTANT_MAX_TOOL_ROUNDS: ${ASSISTANT_MAX_TOOL_ROUNDS:-8}
+      ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-120}
     volumes:
       # Written by the worker, read by the API.
       - documents-data:/data/documents
@@ -88,7 +98,7 @@ services:
   worker:
     <<: *backend
     command: ["travel-planner-worker"]
-    environment: *api-environment
+    environment: *app-environment
     volumes:
       - documents-data:/data/documents
     healthcheck:

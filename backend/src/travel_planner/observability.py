@@ -61,6 +61,8 @@ def configure_logging(level: str, log_format: Literal["json", "console"]) -> Non
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).handlers.clear()
         logging.getLogger(name).propagate = True
+    # The MCP SDK logs every stateless request at INFO; its warnings and errors still show.
+    logging.getLogger("mcp").setLevel(max(logging.WARNING, logging.getLevelName(level)))
 
 
 def _incoming_request_id(scope: Scope) -> str | None:

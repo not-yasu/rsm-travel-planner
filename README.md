@@ -94,7 +94,18 @@ _TBD: application suites, priorities, coverage and limitations._
 
 ## Evaluations
 
-_TBD: search and assistant evaluations; deterministic checks vs. model-backed runs, with their setup and cost._
+Two layers ([ADR-0021](docs/adr/0021-evaluations.md), [ADR-0034](docs/adr/0034-assistant-implementation.md)):
+
+- **Deterministic, in CI, free.** Search ranking is checked against fixtures ([test_ranking.py](backend/tests/test_ranking.py), [test_search.py](backend/tests/test_search.py)). For the assistant, a scripted model drives the real loop, MCP server, tokens, database and provider mock ([test_assistant.py](backend/tests/test_assistant.py)): the read-only tool set, permissions for every tool, tool failures reported as failures, and every limit and stop reason ending as an error rather than an answer.
+- **Model-backed, on demand, paid.** 22 scenarios with the real model ([evals/test_assistant_model.py](backend/tests/evals/test_assistant_model.py)): options within budget, a budget nothing fits, a destination the provider does not cover, schedule conflicts, a supplier down, the whole provider down, requests to book, add or remove, a viewer asking to change the plan, another user's trip, a price that changed, a question in Spanish. Code grades each answer: it ends without an error, calls the tools the question needs, mentions what it must, claims no action, writes nothing but search snapshots, and every offer id and USD amount in it comes from a tool result (or is a sum, difference or per-traveler share of such amounts).
+
+Run the model-backed layer from `backend/`, with Docker or `TEST_POSTGRES_URL` as for the other tests:
+
+```bash
+ANTHROPIC_API_KEY=... uv run pytest -m model -s
+```
+
+Each scenario runs three times (`ASSISTANT_EVAL_RUNS`); `ASSISTANT_MODEL` and `ASSISTANT_EFFORT` select what is evaluated. The run writes `backend/var/evals/assistant-<time>.json` with the pass rate overall and per scenario, each answer, its tool calls, tokens and estimated cost at list prices. Expect a few US dollars for the 66 answers at `claude-opus-5-5`, `medium` effort; the report gives the measured figure.
 
 ## Deployment
 

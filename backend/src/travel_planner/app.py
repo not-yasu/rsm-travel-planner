@@ -7,11 +7,13 @@ import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anthropic
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 
 from travel_planner import (
     access,
+    assistant,
     bookings,
     documents,
     health,
@@ -58,10 +60,29 @@ def _documents(settings: Settings, sessions: Sessions) -> documents.Documents:
     )
 
 
-def create_app(settings: Settings) -> FastAPI:
+def _assistant_model(settings: Settings) -> assistant.AnthropicModel | None:
+    key = settings.anthropic_api_key
+    if key is None:
+        return None
+    # The SDK retries what retrying can help (connection errors, 429, 5xx) twice.
+    return assistant.AnthropicModel(
+        anthropic.AsyncAnthropic(
+            api_key=key.get_secret_value(), timeout=settings.assistant_timeout_seconds
+        )
+    )
+
+
+def create_app(settings: Settings, *, assistant_model: assistant.Model | None = None) -> FastAPI:
+    """The API. ``assistant_model`` replaces the Anthropic model, as tests do (ADR-0021)."""
+    tokens = assistant.Tokens(ttl_seconds=int(settings.assistant_timeout_seconds) + 60)
+    mcp_server = assistant.build_server(lambda: app.state.readers, tokens)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(settings.database_url.get_secret_value())
+        database_url = settings.database_url.get_secret_value()
+        engine = create_engine(database_url)
+        # The MCP tools read through it: PostgreSQL rejects any write (ADR-0034).
+        read_only_engine = create_engine(database_url, read_only=True)
         app.state.engine = engine
         app.state.sessions = session_factory(engine)
         app.state.expected_schema = migrations.expected_schema()
@@ -72,10 +93,32 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.searches = search.Searches(
             app.state.sessions, provider, ttl_seconds=settings.search_ttl_seconds
         )
+        app.state.readers = assistant.Readers(
+            session_factory(read_only_engine), app.state.searches, provider
+        )
+        owned_model = _assistant_model(settings) if assistant_model is None else None
+        model = assistant_model or owned_model
+        app.state.assistant = (
+            None
+            if model is None
+            else assistant.Assistant(
+                app=app,
+                model=model,
+                tokens=tokens,
+                model_name=settings.assistant_model,
+                effort=settings.assistant_effort,
+                max_tool_rounds=settings.assistant_max_tool_rounds,
+                timeout_seconds=settings.assistant_timeout_seconds,
+            )
+        )
         try:
-            yield
+            async with mcp_server.session_manager.run():
+                yield
         finally:
+            if owned_model is not None:
+                await owned_model.aclose()
             await provider.aclose()
+            await read_only_engine.dispose()
             await engine.dispose()
 
     app = FastAPI(
@@ -97,7 +140,10 @@ def create_app(settings: Settings) -> FastAPI:
     api.include_router(search.router)
     api.include_router(bookings.router)
     api.include_router(documents.router)
+    api.include_router(assistant.router)
     app.include_router(api)
+    # Bearer tokens, not the session cookie, so outside /api and its CSRF check.
+    app.mount("/mcp", assistant.mcp_app(mcp_server))
     return app
 
 
