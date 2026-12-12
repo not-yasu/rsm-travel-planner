@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from typing import Any
 
 import pytest
@@ -14,8 +13,7 @@ from httpx2 import Response
 from sqlalchemy.exc import IntegrityError
 from starlette.testclient import TestClient
 
-from tests.conftest import make_app, run_sql
-from travel_planner.access.api import CSRF_HEADER
+from tests.conftest import SignIn, run_sql, signed_in_clients
 
 ALICE = "alice@example.test"
 BRUNO = "bruno@example.test"
@@ -30,20 +28,10 @@ TRIP: dict[str, Any] = {
     "budget": {"amount": "2500.00", "currency": "USD"},
 }
 
-SignIn = Callable[[str], TestClient]
-
 
 @pytest.fixture
 def sign_in(seeded_database_url: str) -> Iterator[SignIn]:
-    """Open a browser-like client signed in as a test user. Each one is its own API process."""
-    with ExitStack() as stack:
-
-        def open_client(email: str) -> TestClient:
-            app = make_app(seeded_database_url, auth_dev_login=True, session_cookie_secure=False)
-            client = stack.enter_context(TestClient(app, headers={CSRF_HEADER: "test"}))
-            assert client.post("/api/auth/dev-login", json={"email": email}).status_code == 200
-            return client
-
+    with signed_in_clients(seeded_database_url) as open_client:
         yield open_client
 
 

@@ -58,6 +58,9 @@ services:
     environment:
       <<: *backend-environment
       API_HOST: 0.0.0.0
+      PROVIDER_BASE_URL: http://provider-mock:4010/v1
+      PROVIDER_TOKEN: ${PROVIDER_TOKEN:?set it in .env}
+      PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-5}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

@@ -6,7 +6,16 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +41,51 @@ class TripRecord(Base):
     # USD (ADR-0012).
     budget: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     # Incremented by every update; writers must present the one they read (ADR-0009).
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class ItineraryItemRecord(Base):
+    """A provider offer selected for a trip, with the terms the provider quoted."""
+
+    __tablename__ = "itinerary_items"
+    __table_args__ = (
+        # An offer is in an itinerary at most once, so adding it is idempotent (ADR-0029).
+        UniqueConstraint("trip_id", "offer_id"),
+        Index("ix_itinerary_items_trip_id_position", "trip_id", "position"),
+        CheckConstraint("category IN ('transport', 'accommodation', 'activity')", name="category"),
+        CheckConstraint("ends_at > starts_at", name="ends_after_start"),
+        CheckConstraint("price >= 0", name="price_not_negative"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    trip_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"))
+    offer_id: Mapped[str] = mapped_column(Text)
+    provider_id: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    destination: Mapped[str] = mapped_column(Text)
+    origin: Mapped[str | None] = mapped_column(Text)
+    # Instants, plus the provider's UTC offset in minutes: timestamptz keeps the instant
+    # but not the local time at the place, which decides the day an item belongs to.
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    starts_utc_offset: Mapped[int]
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_utc_offset: Mapped[int]
+    travelers: Mapped[int]
+    # USD total for all travelers and the whole offer: an estimate, never confirmed here.
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    revision: Mapped[str] = mapped_column(Text)
+    available: Mapped[bool]
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    restrictions: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    # When these terms were read from the provider.
+    quoted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Unbounded NUMERIC: a moved item takes the midpoint of its neighbours (ADR-0029).
+    position: Mapped[Decimal] = mapped_column(Numeric)
     version: Mapped[int] = mapped_column(default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

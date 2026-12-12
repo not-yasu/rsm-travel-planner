@@ -8,10 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
+import subprocess
+import sys
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
@@ -20,6 +28,7 @@ from starlette.testclient import TestClient
 from testcontainers.community.postgres import PostgresContainer
 
 from travel_planner import access, migrations
+from travel_planner.access.api import CSRF_HEADER
 from travel_planner.app import create_app
 from travel_planner.config import Settings
 from travel_planner.observability import configure_logging
@@ -108,3 +117,128 @@ def seeded_database_url(migrated_database_url: str) -> str:
 def client(migrated_database_url: str) -> Iterator[TestClient]:
     with TestClient(make_app(migrated_database_url)) as test_client:
         yield test_client
+
+
+SignIn = Callable[[str], TestClient]
+
+
+@contextmanager
+def signed_in_clients(database_url: str, **settings: Any) -> Iterator[SignIn]:
+    """Open browser-like clients signed in as test users. Each one is its own API process."""
+    options = {"auth_dev_login": True, "session_cookie_secure": False, **settings}
+    with ExitStack() as stack:
+
+        def open_client(email: str) -> TestClient:
+            app = make_app(database_url, **options)
+            client = stack.enter_context(TestClient(app, headers={CSRF_HEADER: "test"}))
+            assert client.post("/api/auth/dev-login", json={"email": email}).status_code == 200
+            return client
+
+        yield open_client
+
+
+PROVIDER_MOCK_PROJECT = Path(__file__).resolve().parents[2] / "provider-mock"
+PROVIDER_TOKEN = "test-provider-token"
+PROVIDER_CONTROL_TOKEN = "test-control-token"
+
+
+@dataclass(frozen=True)
+class ProviderMock:
+    """The provider mock, running as its own process and reached only over HTTP (ADR-0022)."""
+
+    url: str
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """Backend settings that point the application at this provider."""
+        return {
+            "provider_base_url": f"{self.url}/v1",
+            "provider_token": PROVIDER_TOKEN,
+            "provider_timeout_seconds": 1,
+        }
+
+    def control(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        """Call the mock's scenario API. Tests do; the application never does."""
+        response = httpx2.request(
+            method,
+            f"{self.url}/_control{path}",
+            json=body,
+            headers={"X-Control-Token": PROVIDER_CONTROL_TOKEN},
+            timeout=10,
+        )
+        assert response.status_code < 300, response.text
+        return response.json() if response.content else None
+
+    def offer(self, offer_id: str) -> dict[str, Any]:
+        """What the provider itself says about an offer right now."""
+        response = httpx2.get(
+            f"{self.url}/v1/offers/{offer_id}",
+            headers={"Authorization": f"Bearer {PROVIDER_TOKEN}"},
+            timeout=10,
+        )
+        assert response.status_code == 200, response.text
+        offer: dict[str, Any] = response.json()
+        return offer
+
+
+def _free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port: int = listener.getsockname()[1]
+        return port
+
+
+def _provider_mock_python() -> Path:
+    # Its own project and environment: the backend never imports the mock.
+    # Fixed commands; no untrusted input.
+    subprocess.run(  # noqa: S603
+        ["uv", "sync", "--locked", "--no-dev", "--project", str(PROVIDER_MOCK_PROJECT)],  # noqa: S607
+        check=True,
+        capture_output=True,
+        timeout=300,
+    )
+    scripts = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    return PROVIDER_MOCK_PROJECT / ".venv" / scripts
+
+
+@pytest.fixture(scope="session")
+def provider_mock_process(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ProviderMock]:
+    port = _free_port()
+    environment = {
+        **os.environ,
+        "PROVIDER_MOCK_HOST": "127.0.0.1",
+        "PROVIDER_MOCK_PORT": str(port),
+        "PROVIDER_MOCK_TOKENS": PROVIDER_TOKEN,
+        "PROVIDER_MOCK_CONTROL_TOKEN": PROVIDER_CONTROL_TOKEN,
+        "PROVIDER_MOCK_DATABASE_PATH": str(tmp_path_factory.mktemp("provider") / "mock.sqlite3"),
+    }
+    process = subprocess.Popen(  # noqa: S603
+        [str(_provider_mock_python()), "-c", "from provider_mock.app import main; main()"],
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    mock = ProviderMock(f"http://127.0.0.1:{port}")
+    try:
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                if httpx2.get(f"{mock.url}/healthz", timeout=1).status_code == 200:
+                    break
+            except httpx2.TransportError:
+                pass
+            assert process.poll() is None, "the provider mock exited while starting"
+            assert time.monotonic() < deadline, "the provider mock did not start in time"
+            time.sleep(0.1)
+        yield mock
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+@pytest.fixture
+def provider_mock(provider_mock_process: ProviderMock) -> Iterator[ProviderMock]:
+    """The provider mock in its initial state, restored after the test."""
+    provider_mock_process.control("POST", "/reset")
+    yield provider_mock_process
+    provider_mock_process.control("POST", "/reset")

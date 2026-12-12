@@ -14,6 +14,7 @@ from travel_planner.config import Settings
 from travel_planner.db import create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
 from travel_planner.problems import install_problem_handlers
+from travel_planner.provider import ProviderClient
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -23,9 +24,17 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.engine = engine
         app.state.sessions = session_factory(engine)
         app.state.expected_schema = migrations.expected_schema()
+        token = settings.provider_token
+        provider = ProviderClient(
+            settings.provider_base_url,
+            token.get_secret_value() if token else "",
+            timeout_seconds=settings.provider_timeout_seconds,
+        )
+        app.state.provider = provider
         try:
             yield
         finally:
+            await provider.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -54,14 +63,21 @@ def _settings() -> Settings:
     return settings
 
 
+def _api_settings() -> Settings:
+    settings = _settings()
+    if settings.provider_token is None:
+        raise SystemExit("PROVIDER_TOKEN is required to run the API.")
+    return settings
+
+
 def create_app_from_env() -> FastAPI:
     """App factory for ``uvicorn --factory --reload`` during development."""
-    return create_app(_settings())
+    return create_app(_api_settings())
 
 
 def main() -> None:
     """Run the API server (``travel-planner-api``)."""
-    settings = _settings()
+    settings = _api_settings()
     uvicorn.run(
         create_app(settings),
         host=settings.api_host,
