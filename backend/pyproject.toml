@@ -25,6 +25,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx2>=2.18.1",
+    "import-linter>=2.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "testcontainers[postgres]>=4.15.0",
@@ -48,3 +49,24 @@ xfail_strict = true
 # A test stuck longer than this dumps every thread's traceback, so a hang in CI is diagnosable.
 faulthandler_timeout = 120
 filterwarnings = ["error"]
+
+# Module boundaries (ADR-0002), checked with `uv run lint-imports`.
+[tool.importlinter]
+root_package = "travel_planner"
+
+[[tool.importlinter.contracts]]
+name = "Modules depend only on the modules below them"
+type = "layers"
+layers = ["travel_planner.trips", "travel_planner.access"]
+
+[[tool.importlinter.contracts]]
+name = "A module's tables and internals are private to it"
+type = "forbidden"
+source_modules = ["travel_planner.trips"]
+forbidden_modules = [
+    "travel_planner.access.api",
+    "travel_planner.access.models",
+    "travel_planner.access.policy",
+    "travel_planner.access.service",
+]
+allow_indirect_imports = true

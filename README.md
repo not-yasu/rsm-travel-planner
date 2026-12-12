@@ -81,14 +81,14 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | Conventional Commits PR title | `.github/workflows/pr-title.yml` | CI |
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
 | Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
-| Backend: types, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run pytest` | CI |
+| Backend: types, module boundaries, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run lint-imports && uv run pytest` | CI |
 | Local environment starts from scratch, is ready and signs a test user in | `docker compose up --build` | CI |
 
 ## Tests
 
 - **Provider mock** ([provider-mock/tests](provider-mock/tests)): the mock is checked against the unchanged contract with Schemathesis, and its guarantees (exactly one booking under concurrent identical requests, idempotent replay, outcomes that never reverse, durability across restarts, a booking committed before its response is lost) have dedicated tests. See [provider-mock/README.md](provider-mock/README.md#tests).
 
-- **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). They cover readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details, request ids, and sessions (a restart, sign-out of a copied token, expiry, only hashes stored, CSRF, the development login disabled).
+- **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). They cover readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details, request ids, sessions (a restart, sign-out of a copied token, expiry, only hashes stored, CSRF, the development login disabled), and trips: every request against the permission matrix for each role, a nonparticipant unable to tell a trip from a missing one, access revoked on the next request, and exactly one of several simultaneous changes to the same version being saved while the others receive the current state.
 
 _TBD: application suites, priorities, coverage and limitations._
 

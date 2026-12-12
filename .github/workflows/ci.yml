@@ -89,6 +89,8 @@ jobs:
         run: uv sync --locked
       - name: Type check
         run: uv run mypy
+      - name: Module boundaries
+        run: uv run lint-imports
       - name: Tests against PostgreSQL (testcontainers)
         run: uv run pytest
       - name: Build image
