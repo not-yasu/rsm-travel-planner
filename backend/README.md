@@ -29,6 +29,9 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | `API_HOST`, `API_PORT` | `127.0.0.1`, `8000` | Listening address (the image uses `0.0.0.0`). |
 | `AUTH_DEV_LOGIN` | `false` | Enables the passwordless development login and `travel-planner-seed`. |
 | `SESSION_TTL_HOURS` | `168` | Hours a session lasts after signing in. |
+| `PROVIDER_BASE_URL` | `http://127.0.0.1:4010/v1` | Base URL of the travel provider's contract. |
+| `PROVIDER_TOKEN` | required by the API | Bearer token for the provider. The migration and seed commands do not need it. |
+| `PROVIDER_TIMEOUT_SECONDS` | `5` | How long a provider call may take before it is reported as unavailable. |
 | `SESSION_COOKIE_SECURE` | `true` | Sends the session cookie over HTTPS only; `false` only for local development over HTTP. |
 
 ## Operational behavior
@@ -92,12 +95,42 @@ A trip has a name, one or more destinations in order, a start and an end date, a
 - **The organizer** is the creator and cannot be changed or removed (409 `organizer_is_fixed`); the database also allows only one organizer row per trip.
 - **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`. `uv run lint-imports` checks both.
 
+## Itinerary
+
+An item is a provider offer the group selected, with a copy of the terms the provider quoted ([ADR-0029](../docs/adr/0029-itinerary-items.md)).
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `GET /api/trips/{id}/itinerary` | Participants | Items in order, warnings, cost totals, the rules applied and the instant they were evaluated (`as_of`). |
+| `POST /api/trips/{id}/items` | Editors | `{"offer_id"}`: reads the provider's current terms and adds the offer last. 201, or 200 with the existing item if the offer was already there. |
+| `PATCH /api/trips/{id}/items/{item}` | Editors | `{"after": "<item id>" \| null}`: moves the item after another one, or first. Requires `If-Match`. |
+| `DELETE /api/trips/{id}/items/{item}` | Editors | Removes the item. Requires `If-Match`. |
+| `POST /api/trips/{id}/items/{item}/quote` | Editors | Replaces the item's terms with the provider's current ones and lists which changed. |
+
+- **Estimates.** Every price is `price_status: "estimate"`: what the provider quoted at `quoted_at`, valid until `valid_until`. It changes only when someone refreshes it. Totals are exact sums ([ADR-0012](../docs/adr/0012-money-and-rounding.md)).
+- **Adding is idempotent.** An offer is in a trip at most once, so a double click or two editors adding the same offer produce one item. Additions never conflict with each other.
+- **Changes are per item.** Each item has its own `version` and `ETag`. Moving one writes only that row (it takes a position between its new neighbours), so editors working on different items never conflict. A stale move or removal gets 412 with the current item; one without `If-Match` gets 428; an item someone else removed gets 404 (`item_not_found`).
+- **Provider failures.** The provider is called with a timeout and never inside a database transaction. If it is unreachable, slow, rate-limited or answers nonsense, the request fails with 503 (`provider_unavailable`), a `Retry-After` header and the reason, and nothing is saved. Reading, moving and removing do not need the provider.
+- **Warnings** are computed on every read, never stored:
+
+| Code | Meaning |
+| --- | --- |
+| `price_expired` | The quote's validity has passed; refresh it. |
+| `offer_unavailable` | The provider no longer offers it. |
+| `schedule_overlap` | Transport and activities overlap each other, or two accommodations do. |
+| `outside_trip_dates` | The item's dates fall outside the trip's. |
+| `night_without_accommodation` | A night of the trip has no accommodation. |
+| `no_transport` | The itinerary has no transport. |
+| `over_budget` | The estimated total exceeds the budget. |
+
+  The scheduling rules are simplified, and the response states them in `rules`: travel time between places is ignored, an accommodation does not conflict with what happens during the stay, and days are the local dates the provider gives.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0004 -m "add itinerary items"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0005 -m "add searches"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -105,7 +138,7 @@ Review the generated file before committing: autogenerate misses renames and dat
 ## Tests
 
 ```bash
-uv run pytest   # needs Docker: PostgreSQL runs in testcontainers
+uv run pytest   # needs Docker (PostgreSQL in testcontainers) and uv (starts ../provider-mock)
 uv run mypy
 uv run lint-imports
 ```
@@ -115,6 +148,8 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_health.py`: liveness without a database; readiness with an unreachable database, before migrations, when current, and after a newer release migrated the schema.
 - `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four `travel-planner-migrate` processes started at once all succeed and leave one version row.
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
+- `test_itinerary.py`: against the provider mock running as its own process, with failures injected through its control API. Items carry the provider's schedule and price; the same offer added by six editors at once becomes one item; different offers added at once never conflict; an unavailable, rate-limited, too-slow or unreachable provider gets a prompt 503 and saves nothing; viewers and nonparticipants change nothing; eight simultaneous moves or removals of one item, of which exactly one is saved; items removed by someone else; every warning; a refresh that reports a changed price.
+- `test_itinerary_rules.py`: the warning rules and position arithmetic as pure functions, including which categories conflict and 300 splits of the same gap.
 - `test_trips.py`: creating a trip and finding it again from another session and process; invalid input explained with nothing saved; each request tried as viewer, editor and organizer against the permission matrix; a nonparticipant getting the same answer as for a missing trip; sharing by email, changing a role, and removal taking effect on the next request; the organizer fixed, also in the database; `If-Match` missing, malformed and stale; eight simultaneous changes to one version, of which exactly one is saved.
 - `test_policy.py`: the permission matrix of ADR-0017 row by row; the USD wire format.
 - `test_access.py`: sign-in and the current user; a session that survives an API restart, ends at sign-out even for a copied token, and expires; only the token's hash is stored; cookie attributes; the CSRF header; the development login disabled; the seed command run twice and refused where the login is off.

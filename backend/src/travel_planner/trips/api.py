@@ -119,14 +119,14 @@ def _etag(trip: Trip) -> str:
 _ETAG = re.compile(r'"(\d{1,9})"')
 
 
-def _expected_version(if_match: str | None) -> int | None:
+def expected_version(if_match: str | None) -> int | None:
     if if_match is None:
         return None
     match = _ETAG.fullmatch(if_match.strip())
     if match is None:
         raise Problem(
             400,
-            'If-Match must be the ETag of the trip you read, such as "3".',
+            'If-Match must be the ETag you read, such as "3".',
             code="invalid_if_match",
         )
     return int(match.group(1))
@@ -199,7 +199,7 @@ async def update_trip(
             request.app.state.sessions,
             user,
             trip_id,
-            expected_version=_expected_version(if_match),
+            expected_version=expected_version(if_match),
             changes=body.changes(),
         )
     except StaleVersionError as stale:

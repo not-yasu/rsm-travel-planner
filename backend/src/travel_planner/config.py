@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     log_format: Literal["json", "console"] = "json"
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    # The external travel provider (docs/assignment/openAPI.json). The API process
+    # requires the token; migrations and the seed command do not use the provider.
+    provider_base_url: str = "http://127.0.0.1:4010/v1"
+    provider_token: SecretStr | None = None
+    provider_timeout_seconds: float = Field(default=5, gt=0)
     # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
     auth_dev_login: bool = False
     session_ttl_hours: int = Field(default=168, gt=0)

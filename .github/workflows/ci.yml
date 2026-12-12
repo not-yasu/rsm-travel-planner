@@ -91,7 +91,7 @@ jobs:
         run: uv run mypy
       - name: Module boundaries
         run: uv run lint-imports
-      - name: Tests against PostgreSQL (testcontainers)
+      - name: Tests against PostgreSQL (testcontainers) and the provider mock process
         run: uv run pytest
       - name: Build image
         run: docker build --tag travel-planner-backend:ci .
@@ -119,6 +119,17 @@ jobs:
             --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
             --data '{"email": "alice@example.test"}' http://127.0.0.1:8000/api/auth/dev-login
           curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/me
+      - name: The API reaches the provider mock
+        run: |
+          # An unknown offer is answered 422 only if the provider itself said 404.
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"name": "CI", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "budget": {"amount": "100.00", "currency": "USD"}}' \
+            http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"offer_id": "no-such-offer"}' "http://127.0.0.1:8000/api/trips/$trip/items")
+          test "$status" = 422
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

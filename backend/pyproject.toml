@@ -7,6 +7,7 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.167.0",
+    "httpx2>=2.18.1",
     "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
@@ -24,7 +25,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18.1",
     "import-linter>=2.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
@@ -57,7 +57,7 @@ root_package = "travel_planner"
 [[tool.importlinter.contracts]]
 name = "Modules depend only on the modules below them"
 type = "layers"
-layers = ["travel_planner.trips", "travel_planner.access"]
+layers = ["travel_planner.trips", "travel_planner.access | travel_planner.provider"]
 
 [[tool.importlinter.contracts]]
 name = "A module's tables and internals are private to it"
