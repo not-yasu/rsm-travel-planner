@@ -10,6 +10,10 @@ x-backend: &backend
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set it in .env}:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/${POSTGRES_DB:?set it in .env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     LOG_FORMAT: json
+    # This environment is for local development: test users, plain HTTP.
+    AUTH_DEV_LOGIN: "true"
+    SESSION_COOKIE_SECURE: "false"
+    SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
 
 services:
   postgres:
@@ -38,10 +42,11 @@ services:
     ports:
       - "127.0.0.1:4010:4010"
 
-  # One-shot job: applies pending migrations, then exits. The API starts only after it succeeds.
+  # One-shot job: applies pending migrations and creates the test users, then exits.
+  # The API starts only after it succeeds.
   migrate:
     <<: *backend
-    command: ["travel-planner-migrate"]
+    command: ["sh", "-c", "travel-planner-migrate && travel-planner-seed"]
     healthcheck:
       disable: true
     depends_on:

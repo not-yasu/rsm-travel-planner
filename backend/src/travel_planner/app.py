@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
-from travel_planner import health, migrations
+from travel_planner import access, health, migrations
 from travel_planner.config import Settings
 from travel_planner.db import create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
@@ -35,9 +36,14 @@ def create_app(settings: Settings) -> FastAPI:
         docs_url="/api/docs",
         redoc_url=None,
     )
+    app.state.settings = settings
     app.add_middleware(RequestContextMiddleware)
     install_problem_handlers(app)
     app.include_router(health.router)
+    # Everything under /api is reachable with the session cookie, so all of it is CSRF-checked.
+    api = APIRouter(prefix="/api", dependencies=[Depends(access.require_csrf_header)])
+    api.include_router(access.router)
+    app.include_router(api)
     return app
 
 
@@ -69,3 +75,19 @@ def migrate() -> None:
     """Apply pending migrations and exit (``travel-planner-migrate``)."""
     settings = _settings()
     migrations.upgrade(settings.database_url.get_secret_value())
+
+
+async def _seed(database_url: str) -> None:
+    engine = create_engine(database_url)
+    try:
+        await access.seed_test_users(session_factory(engine))
+    finally:
+        await engine.dispose()
+
+
+def seed() -> None:
+    """Create the test users and exit (``travel-planner-seed``). Development only."""
+    settings = _settings()
+    if not settings.auth_dev_login:
+        raise SystemExit("AUTH_DEV_LOGIN is not enabled: refusing to create test users.")
+    asyncio.run(_seed(settings.database_url.get_secret_value()))

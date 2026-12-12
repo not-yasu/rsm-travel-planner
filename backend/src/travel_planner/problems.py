@@ -1,7 +1,8 @@
 """Errors as RFC 9457 problem details (ADR-0007).
 
 Every error response is ``application/problem+json`` with ``type``, ``title``, ``status``,
-optional ``detail``, the ``instance`` path and the ``request_id`` for diagnostics. Unexpected
+optional ``detail``, a stable ``code`` where clients branch on the error, the ``instance``
+path and the ``request_id`` for diagnostics. Unexpected
 errors become a 500 in the request middleware (observability.py), which logs the details and
 never returns them.
 """
@@ -28,6 +29,7 @@ class Problem(Exception):  # noqa: N818
         status: int,
         detail: str | None = None,
         *,
+        code: str | None = None,
         title: str | None = None,
         type_: str = "about:blank",
         extra: dict[str, Any] | None = None,
@@ -36,6 +38,8 @@ class Problem(Exception):  # noqa: N818
         super().__init__(detail or title or HTTPStatus(status).phrase)
         self.status = status
         self.detail = detail
+        # Stable and machine-readable: clients branch on it, never on the wording of detail.
+        self.code = code
         # With the default type, the title must be the status phrase (RFC 9457, 4.2.1).
         self.title = title or HTTPStatus(status).phrase
         self.type = type_
@@ -47,6 +51,8 @@ def render(problem: Problem, *, instance: str, request_id: str | None) -> JSONRe
     body: dict[str, Any] = {"type": problem.type, "title": problem.title, "status": problem.status}
     if problem.detail:
         body["detail"] = problem.detail
+    if problem.code:
+        body["code"] = problem.code
     body["instance"] = instance
     body["request_id"] = request_id
     body |= problem.extra

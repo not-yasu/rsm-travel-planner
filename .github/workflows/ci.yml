@@ -111,6 +111,12 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: A test user signs in and is recognized
+        run: |
+          curl --fail --silent --show-error --cookie-jar cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"email": "alice@example.test"}' http://127.0.0.1:8000/api/auth/dev-login
+          curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/me
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

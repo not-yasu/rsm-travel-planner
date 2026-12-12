@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     log_format: Literal["json", "console"] = "json"
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
+    auth_dev_login: bool = False
+    session_ttl_hours: int = Field(default=168, gt=0)
+    # Only local development over plain HTTP turns this off.
+    session_cookie_secure: bool = True
 
     @field_validator("database_url")
     @classmethod

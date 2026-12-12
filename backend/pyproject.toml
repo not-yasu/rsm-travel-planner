@@ -16,6 +16,7 @@ dependencies = [
 [project.scripts]
 travel-planner-api = "travel_planner.app:main"
 travel-planner-migrate = "travel_planner.app:migrate"
+travel-planner-seed = "travel_planner.app:seed"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
