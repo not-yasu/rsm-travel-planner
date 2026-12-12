@@ -66,6 +66,11 @@ services:
       BOOKING_RETRY_MAX_SECONDS: ${BOOKING_RETRY_MAX_SECONDS:-300}
       BOOKING_RECONCILE_DAYS: ${BOOKING_RECONCILE_DAYS:-7}
       WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+      DOCUMENTS_DIR: /data/documents
+      DOCUMENT_MAX_TRIES: ${DOCUMENT_MAX_TRIES:-5}
+    volumes:
+      # Written by the worker, read by the API.
+      - documents-data:/data/documents
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -84,6 +89,8 @@ services:
     <<: *backend
     command: ["travel-planner-worker"]
     environment: *api-environment
+    volumes:
+      - documents-data:/data/documents
     healthcheck:
       disable: true
     restart: unless-stopped
@@ -92,5 +99,6 @@ services:
         condition: service_completed_successfully
 
 volumes:
+  documents-data:
   postgres-data:
   provider-mock-data:

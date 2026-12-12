@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,6 +86,15 @@ def backoff_seconds(failures: int) -> float:
     return float(min(2.0 ** min(failures, 16), _BACKOFF_CAP_SECONDS) * random.uniform(0.5, 1.0))  # noqa: S311
 
 
+@dataclass(frozen=True, slots=True)
+class Chore:
+    """Periodic upkeep a long-running worker does between jobs, such as deleting files
+    nothing refers to. It must be safe to run in several workers at once."""
+
+    every_seconds: float
+    run: Callable[[], Awaitable[object]]
+
+
 class Worker:
     def __init__(
         self,
@@ -94,16 +103,27 @@ class Worker:
         *,
         lease_seconds: float = 60,
         poll_seconds: float = 1,
+        chores: Sequence[Chore] = (),
     ) -> None:
         self._sessions = sessions
         self._handlers = handlers
+        self._chores = chores
         self._lease_seconds = lease_seconds
         self._poll_seconds = poll_seconds
 
     async def run(self, stop: asyncio.Event) -> None:
         """Work until ``stop`` is set. The job in hand is finished first."""
         logger.info("worker started", kinds=sorted(self._handlers))
+        loop = asyncio.get_running_loop()
+        due = [loop.time()] * len(self._chores)
         while not stop.is_set():
+            for index, chore in enumerate(self._chores):
+                if loop.time() >= due[index]:
+                    due[index] = loop.time() + chore.every_seconds
+                    try:
+                        await chore.run()
+                    except Exception:
+                        logger.exception("worker chore failed")
             try:
                 worked = await self.run_once()
             except Exception:

@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.conftest import make_jobs_due, run_sql
-from travel_planner.jobs import Retry, Worker, enqueue
+from travel_planner.jobs import Chore, Retry, Worker, enqueue
 from travel_planner.jobs.queue import MAX_FAILURES
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -243,3 +243,38 @@ def test_adding_a_job_with_the_key_of_a_waiting_one_brings_it_forward_instead_of
 
     assert _run(migrated_database_url, scenario) == [True, False]
     assert runs == 1
+
+
+def test_a_running_worker_does_its_chores_between_jobs_and_survives_a_failing_one(
+    migrated_database_url: str,
+) -> None:
+    seen: list[str] = []
+
+    async def handler(_: dict[str, Any]) -> None:
+        seen.append("job")
+
+    async def chore() -> None:
+        seen.append("chore")
+
+    async def broken() -> None:
+        seen.append("broken")
+        raise OSError("disk unavailable")
+
+    async def scenario(sessions: Sessions) -> None:
+        await _add(sessions, {})
+        stop = asyncio.Event()
+        worker = Worker(
+            sessions,
+            {"test": handler},
+            poll_seconds=0.05,
+            chores=[Chore(3600, broken), Chore(3600, chore)],
+        )
+        running = asyncio.create_task(worker.run(stop))
+        await asyncio.sleep(0.5)
+        stop.set()
+        await running
+
+    _run(migrated_database_url, scenario)
+
+    # Each chore once (the next is an hour away), the failing one not stopping the rest.
+    assert seen == ["broken", "chore", "job"]

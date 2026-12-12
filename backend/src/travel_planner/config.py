@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -32,6 +33,10 @@ class Settings(BaseSettings):
     booking_reconcile_days: int = Field(default=7, gt=0)
     # How often an idle worker looks for due jobs.
     worker_poll_seconds: float = Field(default=1, gt=0)
+    # Where document files are stored: a directory shared by the API and the worker.
+    documents_dir: Path = Path("var/documents")
+    # Attempts to store a document's file before it is reported as failed.
+    document_max_tries: int = Field(default=5, gt=0)
     # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
     auth_dev_login: bool = False
     session_ttl_hours: int = Field(default=168, gt=0)
