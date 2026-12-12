@@ -930,3 +930,209 @@ def test_a_request_without_the_reviewed_terms_is_invalid(
 
     assert response.status_code == 422
     assert _bookings(bruno, trip) == []
+
+
+# --- US-05: the budget ------------------------------------------------------------------
+
+
+def _budget(client: TestClient, trip: dict[str, Any]) -> dict[str, Any]:
+    response = client.get(f"/api/trips/{trip['id']}/budget")
+    assert response.status_code == 200, response.text
+    budget: dict[str, Any] = response.json()
+    return budget
+
+
+def _line(budget: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    return next(line for line in budget["lines"] if line["item_id"] == item["id"])
+
+
+def test_the_budget_tells_confirmed_in_progress_and_estimated_amounts_apart(
+    bruno: TestClient,
+    sign_in: SignIn,
+    trip: dict[str, Any],
+    tour: dict[str, Any],
+    run_worker: Work,
+    provider_mock: ProviderMock,
+) -> None:
+    fado = _added(bruno, trip, FADO)
+    sintra = _added(bruno, trip, SINTRA)
+    _requested(bruno, trip, tour)
+    run_worker()
+    provider_mock.control("PUT", "/booking-outcome", {"status": "pending", "times": 1})
+    pending = _requested(bruno, trip, fado)
+    run_worker()
+
+    budget = _budget(sign_in(CARLA), trip)
+
+    assert [(line["title"], line["status"], line["price_status"]) for line in budget["lines"]] == [
+        (tour["title"], "confirmed", "confirmed"),
+        (fado["title"], "in_progress", "not_confirmed"),
+        (sintra["title"], "estimate", "estimate"),
+    ]
+    assert [line["amount"] for line in budget["lines"]] == [
+        _price("70.00"),
+        _price("130.00"),
+        _price("158.00"),
+    ]
+    assert _line(budget, fado)["booking_id"] == pending["id"]
+    assert _line(budget, fado)["booking_status"] == "pending"
+    assert _line(budget, sintra)["booking_id"] is None
+    assert _line(budget, sintra)["quote_valid_until"] == sintra["valid_until"]
+    assert _line(budget, tour)["quote_valid_until"] is None
+    assert budget["totals"] == {
+        "confirmed": _price("70.00"),
+        "in_progress": _price("130.00"),
+        "estimated": _price("158.00"),
+        "total": _price("358.00"),
+    }
+    assert (budget["budget"], budget["remaining"], budget["over_budget_by"]) == (
+        _price("2500.00"),
+        _price("2142.00"),
+        None,
+    )
+    assert budget["used_percent"] == "14.32"
+    assert budget["per_traveler"] == [_price("179.00"), _price("179.00")]
+    assert any("halves rounded up" in rule for rule in budget["rules"])
+    # The itinerary's total is the same amount, item by item.
+    itinerary = bruno.get(f"/api/trips/{trip['id']}/itinerary").json()
+    assert itinerary["costs"]["estimated_total"] == budget["totals"]["total"]
+
+
+def test_a_confirmed_amount_stays_when_provider_prices_change(
+    bruno: TestClient,
+    trip: dict[str, Any],
+    tour: dict[str, Any],
+    run_worker: Work,
+    provider_mock: ProviderMock,
+) -> None:
+    _requested(bruno, trip, tour)
+    run_worker()
+    fado = _added(bruno, trip, FADO)
+
+    provider_mock.control("PUT", f"/offers/{TOUR}", {"price": "500.00"})
+    provider_mock.control("PUT", f"/offers/{FADO}", {"price": "150.00"})
+    bruno.post(f"/api/trips/{trip['id']}/items/{fado['id']}/quote")
+
+    budget = _budget(bruno, trip)
+    # The estimate follows the refreshed quote; the confirmed price does not move.
+    assert budget["totals"]["confirmed"] == _price("70.00")
+    assert budget["totals"]["estimated"] == _price("150.00")
+    assert _item(bruno, trip, tour)["price"] == _price("70.00")
+
+
+def test_a_booking_that_booked_nothing_counts_as_an_estimate_again(
+    bruno: TestClient,
+    trip: dict[str, Any],
+    tour: dict[str, Any],
+    run_worker: Work,
+    provider_mock: ProviderMock,
+) -> None:
+    provider_mock.control("PUT", "/booking-outcome", {"status": "failed", "times": 1})
+    _requested(bruno, trip, tour)
+    run_worker()
+
+    line = _line(_budget(bruno, trip), tour)
+
+    assert (line["status"], line["booking_id"], line["amount"]) == (
+        "estimate",
+        None,
+        _price("70.00"),
+    )
+
+
+def test_unknown_outcomes_count_against_the_budget_until_they_are_known(
+    bruno: TestClient,
+    trip: dict[str, Any],
+    tour: dict[str, Any],
+    run_worker: Work,
+    provider_mock: ProviderMock,
+) -> None:
+    _fault(provider_mock, "createBooking", mode="unavailable")
+    _fault(provider_mock, "getBookingByReference", mode="unavailable")
+    _requested(bruno, trip, tour)
+    run_worker()
+
+    budget = _budget(bruno, trip)
+
+    assert _line(budget, tour)["booking_status"] == "unknown"
+    assert budget["totals"]["in_progress"] == _price("70.00")
+    assert budget["totals"]["confirmed"] == _price("0.00")
+    assert budget["totals"]["total"] == _price("70.00")
+
+
+def test_accepting_changed_terms_makes_them_the_items_terms(
+    bruno: TestClient,
+    trip: dict[str, Any],
+    tour: dict[str, Any],
+    run_worker: Work,
+    provider_mock: ProviderMock,
+) -> None:
+    provider_mock.control("PUT", f"/offers/{TOUR}", {"price": "95.00"})
+    current = _book(bruno, trip, tour).json()["current"]
+
+    accepted = _book(bruno, trip, tour, revision=current["revision"], price=current["price"])
+
+    assert accepted.status_code == 202
+    item = _item(bruno, trip, tour)
+    assert (item["price"], item["revision"], item["held"]) == (
+        _price("95.00"),
+        current["revision"],
+        True,
+    )
+    # A change anyone holding the old version must see before writing.
+    assert item["version"] == tour["version"] + 1
+    run_worker()
+    budget = _budget(bruno, trip)
+    assert budget["totals"]["confirmed"] == _price("95.00")
+    itinerary = bruno.get(f"/api/trips/{trip['id']}/itinerary").json()
+    assert itinerary["costs"]["estimated_total"] == _price("95.00")
+
+
+def test_booking_at_the_quoted_terms_leaves_the_item_as_it_was(
+    bruno: TestClient, trip: dict[str, Any], tour: dict[str, Any]
+) -> None:
+    _requested(bruno, trip, tour)
+
+    item = _item(bruno, trip, tour)
+
+    assert (item["version"], item["price"]) == (tour["version"], tour["price"])
+
+
+def test_over_budget_and_per_traveler_shares_follow_the_rounding_rules(
+    sign_in: SignIn, bruno: TestClient, trip: dict[str, Any], tour: dict[str, Any]
+) -> None:
+    _added(bruno, trip, FADO)
+    _added(bruno, trip, SINTRA)
+    alice = sign_in(ALICE)
+    changed = alice.patch(
+        f"/api/trips/{trip['id']}",
+        json={"budget": _price("300.00"), "travelers": 3},
+        headers={"If-Match": f'"{trip["version"]}"'},
+    )
+    assert changed.status_code == 200, changed.text
+
+    budget = _budget(bruno, trip)
+
+    assert budget["totals"]["total"] == _price("358.00")
+    assert (budget["remaining"], budget["over_budget_by"]) == (None, _price("58.00"))
+    assert budget["used_percent"] == "119.33"
+    assert budget["per_traveler"] == [_price("119.34"), _price("119.33"), _price("119.33")]
+
+
+def test_an_empty_trip_has_a_budget_of_nothing_spent(
+    bruno: TestClient, trip: dict[str, Any]
+) -> None:
+    budget = _budget(bruno, trip)
+
+    assert budget["lines"] == []
+    assert budget["totals"]["total"] == _price("0.00")
+    assert (budget["remaining"], budget["used_percent"]) == (_price("2500.00"), "0.00")
+    assert budget["per_traveler"] == [_price("0.00"), _price("0.00")]
+
+
+def test_only_participants_see_the_budget(sign_in: SignIn, trip: dict[str, Any]) -> None:
+    assert sign_in(CARLA).get(f"/api/trips/{trip['id']}/budget").status_code == 200
+
+    outsider = sign_in(DIEGO).get(f"/api/trips/{trip['id']}/budget")
+
+    assert (outsider.status_code, outsider.json()["code"]) == (404, "trip_not_found")

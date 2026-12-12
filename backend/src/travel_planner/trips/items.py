@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -32,6 +32,15 @@ type Sessions = async_sessionmaker[AsyncSession]
 class ItemView:
     item: Item
     updated_by: User
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """What a trip's costs are computed from, read in the caller's transaction."""
+
+    budget: Decimal
+    travelers: int
+    items: list[Item]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +181,51 @@ async def hold_item(session: AsyncSession, trip_id: uuid.UUID, item_id: uuid.UUI
     return _item(record)
 
 
+async def accept_terms(
+    session: AsyncSession, item_id: uuid.UUID, offer: Offer, by: uuid.UUID
+) -> None:
+    """Make the item's terms the ones a booking of it accepted, in the caller's transaction.
+
+    A person may accept terms the provider changed after the item was quoted. The item
+    then shows what is being booked, so the itinerary and the budget agree (ADR-0032).
+    Called while ``hold_item`` holds the row; nothing changes if the terms are the same.
+    """
+    await session.execute(
+        update(ItineraryItemRecord)
+        .where(
+            ItineraryItemRecord.id == item_id,
+            or_(
+                ItineraryItemRecord.revision != offer.revision,
+                ItineraryItemRecord.price != offer.amount,
+            ),
+        )
+        .values(
+            **_terms(offer),
+            quoted_at=func.now(),
+            version=ItineraryItemRecord.version + 1,
+            updated_at=func.now(),
+            updated_by=by,
+        )
+    )
+
+
+async def plan(session: AsyncSession, trip_id: uuid.UUID) -> Plan:
+    """The budget, travelers and items of a trip; the caller has authorized the reader."""
+    trip = await session.get_one(TripRecord, trip_id)
+    records = await _records(session, trip_id)
+    return Plan(trip.budget, trip.travelers, [_item(record) for record in records])
+
+
+async def _records(session: AsyncSession, trip_id: uuid.UUID) -> list[ItineraryItemRecord]:
+    return list(
+        await session.scalars(
+            select(ItineraryItemRecord)
+            .where(ItineraryItemRecord.trip_id == trip_id)
+            .order_by(ItineraryItemRecord.position, ItineraryItemRecord.id)
+        )
+    )
+
+
 async def release_item(session: AsyncSession, item_id: uuid.UUID) -> None:
     """Undo ``hold_item``: nothing is booked. A removed item is ignored."""
     await session.execute(
@@ -215,13 +269,7 @@ async def get_itinerary(sessions: Sessions, user: User, trip_id: uuid.UUID) -> I
     async with sessions() as session:
         await access.authorize(session, user, trip_id, Action.READ_TRIP)
         trip = await session.get_one(TripRecord, trip_id)
-        records = list(
-            await session.scalars(
-                select(ItineraryItemRecord)
-                .where(ItineraryItemRecord.trip_id == trip_id)
-                .order_by(ItineraryItemRecord.position, ItineraryItemRecord.id)
-            )
-        )
+        records = await _records(session, trip_id)
         # The database clock: every replica judges expiry the same way.
         now = (await session.execute(select(func.now()))).scalar_one()
         views = await _views(session, records)

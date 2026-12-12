@@ -35,3 +35,4 @@ Each record states the context, the decision, the alternatives considered and th
 | [0029](0029-itinerary-items.md) | Itinerary items as provider offers with quoted terms | Accepted |
 | [0030](0030-search-execution-and-reuse.md) | Search runs in the request, per trip, with shared calls | Accepted |
 | [0031](0031-booking-flow-and-worker.md) | Booking requests, the worker's steps and held items | Accepted |
+| [0032](0032-budget-view.md) | The budget view and accepted terms on the item | Accepted |

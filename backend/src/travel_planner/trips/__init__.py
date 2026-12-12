@@ -7,9 +7,12 @@ from travel_planner.trips.api import UserRef
 from travel_planner.trips.items import (
     ItemView,
     Itinerary,
+    Plan,
+    accept_terms,
     find_item,
     get_itinerary,
     hold_item,
+    plan,
     release_item,
 )
 from travel_planner.trips.itinerary import Item, conflicts_with
@@ -23,13 +26,16 @@ __all__ = [
     "Item",
     "ItemView",
     "Itinerary",
+    "Plan",
     "Trip",
     "UserRef",
+    "accept_terms",
     "conflicts_with",
     "find_item",
     "get_itinerary",
     "get_trip",
     "hold_item",
+    "plan",
     "release_item",
     "router",
 ]

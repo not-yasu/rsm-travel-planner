@@ -99,7 +99,9 @@ class WarningOut(BaseModel):
 
 
 class CostsOut(BaseModel):
-    """All amounts are estimates until bookings exist (ADR-0012)."""
+    """Totals of the items' prices. ``GET /trips/{id}/budget`` tells confirmed amounts,
+    amounts of bookings in progress and estimates apart (ADR-0012).
+    """
 
     estimated_total: Money
     budget: Money
