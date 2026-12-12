@@ -55,10 +55,10 @@ docker compose up --build
 
 | Service | Address | Notes |
 | --- | --- | --- |
-| `api` | http://127.0.0.1:8000 | `/healthz`, `/readyz`, OpenAPI docs at `/api/docs` |
+| `api` | http://127.0.0.1:8000 | `/healthz`, `/readyz`, OpenAPI docs at `/api/docs`; sign in as a test user with `POST /api/auth/dev-login` |
 | `provider-mock` | http://127.0.0.1:4010/v1 | Control API at `/_control`; see [provider-mock/README.md](provider-mock/README.md) |
 | `postgres` | 127.0.0.1:5432 | Credentials from `.env` |
-| `migrate` | | One-shot job; the API starts after it succeeds |
+| `migrate` | | One-shot job: migrations, then the test users; the API starts after it succeeds |
 
 Data is kept in named volumes across `docker compose down`; `docker compose down --volumes` deletes it.
 
@@ -68,6 +68,7 @@ For development, run the dependencies in Compose and the API natively with reloa
 docker compose up --detach postgres provider-mock
 cd backend
 uv run --env-file ../.env travel-planner-migrate
+uv run --env-file ../.env travel-planner-seed
 uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_env --reload
 ```
 
@@ -81,13 +82,13 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
 | Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
 | Backend: types, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run pytest` | CI |
-| Local environment starts from scratch and is ready | `docker compose up --build` | CI |
+| Local environment starts from scratch, is ready and signs a test user in | `docker compose up --build` | CI |
 
 ## Tests
 
 - **Provider mock** ([provider-mock/tests](provider-mock/tests)): the mock is checked against the unchanged contract with Schemathesis, and its guarantees (exactly one booking under concurrent identical requests, idempotent replay, outcomes that never reverse, durability across restarts, a booking committed before its response is lost) have dedicated tests. See [provider-mock/README.md](provider-mock/README.md#tests).
 
-- **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). The skeleton covers readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details and request ids.
+- **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). They cover readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details, request ids, and sessions (a restart, sign-out of a copied token, expiry, only hashes stored, CSRF, the development login disabled).
 
 _TBD: application suites, priorities, coverage and limitations._
 
