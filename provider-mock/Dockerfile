@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build stage: install the locked dependencies and the package into a virtual environment.
-FROM python:3.13.18-slim-trixie AS build
+FROM python:3.15.2-slim-trixie AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -11,7 +11,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-editable
 
 # Runtime stage: only the virtual environment, run as an unprivileged user.
-FROM python:3.13.18-slim-trixie
+FROM python:3.15.2-slim-trixie
 RUN useradd --system --uid 10001 --no-create-home mock && mkdir /data && chown mock /data
 COPY --from=build --chown=mock /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \
