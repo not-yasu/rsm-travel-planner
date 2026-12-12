@@ -21,6 +21,9 @@ NAMING_CONVENTION = {
 }
 
 
+type Sessions = async_sessionmaker[AsyncSession]
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 

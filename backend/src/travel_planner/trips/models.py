@@ -87,6 +87,9 @@ class ItineraryItemRecord(Base):
     restrictions: Mapped[list[str]] = mapped_column(ARRAY(Text))
     # When these terms were read from the provider.
     quoted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Set by the bookings module while a booking of this item is in progress or
+    # confirmed: a held item is not removed or re-quoted (ADR-0031).
+    held: Mapped[bool] = mapped_column(default=False, server_default="false")
     # Unbounded NUMERIC: a moved item takes the midpoint of its neighbours (ADR-0029).
     position: Mapped[Decimal] = mapped_column(Numeric)
     version: Mapped[int] = mapped_column(default=1, server_default="1")

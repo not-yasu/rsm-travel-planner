@@ -3,7 +3,15 @@
 from fastapi import APIRouter
 
 from travel_planner.trips import api, items_api
-from travel_planner.trips.items import ItemView, Itinerary, get_itinerary
+from travel_planner.trips.api import UserRef
+from travel_planner.trips.items import (
+    ItemView,
+    Itinerary,
+    find_item,
+    get_itinerary,
+    hold_item,
+    release_item,
+)
 from travel_planner.trips.itinerary import Item, conflicts_with
 from travel_planner.trips.service import Trip, get_trip
 
@@ -16,8 +24,12 @@ __all__ = [
     "ItemView",
     "Itinerary",
     "Trip",
+    "UserRef",
     "conflicts_with",
+    "find_item",
     "get_itinerary",
     "get_trip",
+    "hold_item",
+    "release_item",
     "router",
 ]

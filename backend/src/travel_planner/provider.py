@@ -18,7 +18,7 @@ import structlog
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
-from travel_planner.money import Money
+from travel_planner.money import Money, usd
 from travel_planner.problems import Problem
 
 logger = structlog.get_logger("travel_planner.provider")
@@ -82,6 +82,26 @@ class SearchResult(_Contract):
     searched_at: AwareDatetime
 
 
+class BookingFailure(_Contract):
+    code: str
+    message: str
+
+
+class Booking(_Contract):
+    """A booking the provider accepted. ``offer`` is the immutable snapshot it accepted.
+
+    ``pending`` may still become ``confirmed`` or ``failed``; those two never change.
+    """
+
+    id: str
+    client_reference: str
+    offer: Offer
+    status: Literal["pending", "confirmed", "failed"]
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    failure: BookingFailure | None = None
+
+
 class ProviderError(Exception):
     """The provider did not give the answer the caller needed."""
 
@@ -98,10 +118,24 @@ class RequestRejectedError(ProviderError):
         self.message = message
 
 
+class BookingRefusedError(ProviderError):
+    """The provider answered a booking request with 409: no booking was created by it.
+
+    ``code`` is the contract's: ``OFFER_CHANGED``, ``OFFER_UNAVAILABLE``,
+    ``IDEMPOTENCY_CONFLICT`` or ``REFERENCE_CONFLICT``.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
 class ProviderUnavailableError(ProviderError):
     """No usable answer: unreachable, timed out, rate-limited, failing or malformed.
 
-    ``retry_after`` is the provider's own hint in seconds, when it sent one.
+    ``retry_after`` is the provider's own hint in seconds, when it sent one. For a
+    request that changes something, this is not proof that nothing happened.
     """
 
     def __init__(self, reason: str, *, retry_after: int | None = None) -> None:
@@ -127,11 +161,13 @@ def _retry_after(response: httpx2.Response) -> int | None:
     return int(value) if value.isdigit() and int(value) > 0 else None
 
 
-def _message(response: httpx2.Response) -> str:
+def _error(response: httpx2.Response) -> tuple[str, str]:
+    """The contract's ``Error``: its code and message."""
     try:
-        return str(response.json()["message"])
+        body = response.json()
+        return str(body["code"]), str(body["message"])
     except (ValueError, KeyError, TypeError):
-        return "The provider rejected the request."
+        return "", "The provider rejected the request."
 
 
 class ProviderClient:
@@ -147,9 +183,12 @@ class ProviderClient:
 
     async def get_offer(self, offer_id: str) -> Offer:
         """The latest quote and availability of an offer (``GET /offers/{offerId}``)."""
-        return await self._call(
-            "getOffer", Offer, "GET", f"offers/{quote(offer_id, safe='')}", not_found=offer_id
+        offer = await self._call(
+            "getOffer", Offer, "GET", f"offers/{quote(offer_id, safe='')}", missing_is_none=True
         )
+        if offer is None:
+            raise OfferNotFoundError(offer_id)
+        return offer
 
     async def search(
         self,
@@ -175,7 +214,64 @@ class ProviderClient:
         }
         if origin is not None:
             body["origin"] = origin
-        return await self._call("searchOffers", SearchResult, "POST", "offers/search", json=body)
+        result = await self._call("searchOffers", SearchResult, "POST", "offers/search", json=body)
+        assert result is not None  # noqa: S101  (only missing_is_none returns None)
+        return result
+
+    async def create_booking(
+        self,
+        *,
+        idempotency_key: str,
+        client_reference: str,
+        offer_id: str,
+        expected_revision: str,
+        expected_price: Decimal,
+    ) -> Booking:
+        """Request a booking, or replay the one this key already created (``POST /bookings``).
+
+        Safe to repeat with the same key and body: the provider returns the same booking.
+        ``BookingRefusedError`` means this request created nothing.
+        ``ProviderUnavailableError`` means the outcome is not known.
+        """
+        booking = await self._call(
+            "createBooking",
+            Booking,
+            "POST",
+            "bookings",
+            json={
+                "clientReference": client_reference,
+                "offerId": offer_id,
+                "expectedOfferRevision": expected_revision,
+                "expectedPrice": usd(expected_price).model_dump(mode="json"),
+            },
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        assert booking is not None  # noqa: S101
+        return booking
+
+    async def get_booking(self, booking_id: str) -> Booking | None:
+        """Current state of a booking (``GET /bookings/{bookingId}``); None if not visible."""
+        return await self._call(
+            "getBooking",
+            Booking,
+            "GET",
+            f"bookings/{quote(booking_id, safe='')}",
+            missing_is_none=True,
+        )
+
+    async def get_booking_by_reference(self, client_reference: str) -> Booking | None:
+        """The booking accepted for a reference (``GET /bookings/by-reference/{ref}``).
+
+        None means no accepted booking is visible now. That is not proof of rejection: a
+        request still in flight may complete later.
+        """
+        return await self._call(
+            "getBookingByReference",
+            Booking,
+            "GET",
+            f"bookings/by-reference/{quote(client_reference, safe='')}",
+            missing_is_none=True,
+        )
 
     async def _call[T: BaseModel](
         self,
@@ -185,8 +281,9 @@ class ProviderClient:
         path: str,
         *,
         json: dict[str, Any] | None = None,
-        not_found: str | None = None,
-    ) -> T:
+        headers: dict[str, str] | None = None,
+        missing_is_none: bool = False,
+    ) -> T | None:
         started = time.perf_counter()
 
         def unavailable(
@@ -208,16 +305,18 @@ class ProviderClient:
             return ProviderUnavailableError(reason, retry_after=retry_after)
 
         try:
-            response = await self._http.request(method, path, json=json)
+            response = await self._http.request(method, path, json=json, headers=headers)
         except httpx2.TimeoutException as error:
             raise unavailable("timeout") from error
         except httpx2.TransportError as error:
             raise unavailable("unreachable") from error
-        if response.status_code == 404 and not_found is not None:
-            raise OfferNotFoundError(not_found)
+        if response.status_code == 404 and missing_is_none:
+            return None
         if response.status_code == 400:
-            raise RequestRejectedError(_message(response))
-        if response.status_code != 200:
+            raise RequestRejectedError(_error(response)[1])
+        if response.status_code == 409:
+            raise BookingRefusedError(*_error(response))
+        if response.status_code not in {200, 201}:
             reason = {429: "rate_limited", 401: "unauthorized"}.get(response.status_code, "error")
             raise unavailable(reason, response)
         try:

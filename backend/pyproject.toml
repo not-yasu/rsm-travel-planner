@@ -18,6 +18,7 @@ dependencies = [
 travel-planner-api = "travel_planner.app:main"
 travel-planner-migrate = "travel_planner.app:migrate"
 travel-planner-seed = "travel_planner.app:seed"
+travel-planner-worker = "travel_planner.app:worker"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
@@ -58,15 +59,15 @@ root_package = "travel_planner"
 name = "Modules depend only on the modules below them"
 type = "layers"
 layers = [
-    "travel_planner.search",
+    "travel_planner.bookings | travel_planner.search",
     "travel_planner.trips",
-    "travel_planner.access | travel_planner.provider",
+    "travel_planner.access | travel_planner.provider | travel_planner.jobs",
 ]
 
 [[tool.importlinter.contracts]]
 name = "A module's tables and internals are private to it"
 type = "forbidden"
-source_modules = ["travel_planner.trips", "travel_planner.search"]
+source_modules = ["travel_planner.trips", "travel_planner.search", "travel_planner.bookings"]
 forbidden_modules = [
     "travel_planner.access.api",
     "travel_planner.access.models",
@@ -76,9 +77,9 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Search uses trips only through what the module exports"
+name = "Trips are used only through what the module exports"
 type = "forbidden"
-source_modules = ["travel_planner.search"]
+source_modules = ["travel_planner.search", "travel_planner.bookings"]
 forbidden_modules = [
     "travel_planner.trips.api",
     "travel_planner.trips.items",

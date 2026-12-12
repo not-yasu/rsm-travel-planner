@@ -3,18 +3,40 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 
-from travel_planner import access, health, migrations, search, trips
+from travel_planner import access, bookings, health, jobs, migrations, search, trips
 from travel_planner.config import Settings
-from travel_planner.db import create_engine, session_factory
+from travel_planner.db import Sessions, create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
 from travel_planner.problems import install_problem_handlers
 from travel_planner.provider import ProviderClient
+
+
+def _provider(settings: Settings) -> ProviderClient:
+    token = settings.provider_token
+    return ProviderClient(
+        settings.provider_base_url,
+        token.get_secret_value() if token else "",
+        timeout_seconds=settings.provider_timeout_seconds,
+    )
+
+
+def _bookings(
+    settings: Settings, sessions: Sessions, provider: ProviderClient
+) -> bookings.Bookings:
+    return bookings.Bookings(
+        sessions,
+        provider,
+        retry_base_seconds=settings.booking_retry_base_seconds,
+        retry_max_seconds=settings.booking_retry_max_seconds,
+        reconcile_days=settings.booking_reconcile_days,
+    )
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -24,13 +46,9 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.engine = engine
         app.state.sessions = session_factory(engine)
         app.state.expected_schema = migrations.expected_schema()
-        token = settings.provider_token
-        provider = ProviderClient(
-            settings.provider_base_url,
-            token.get_secret_value() if token else "",
-            timeout_seconds=settings.provider_timeout_seconds,
-        )
+        provider = _provider(settings)
         app.state.provider = provider
+        app.state.bookings = _bookings(settings, app.state.sessions, provider)
         app.state.searches = search.Searches(
             app.state.sessions, provider, ttl_seconds=settings.search_ttl_seconds
         )
@@ -57,6 +75,7 @@ def create_app(settings: Settings) -> FastAPI:
     api.include_router(access.router)
     api.include_router(trips.router)
     api.include_router(search.router)
+    api.include_router(bookings.router)
     app.include_router(api)
     return app
 
@@ -70,7 +89,7 @@ def _settings() -> Settings:
 def _api_settings() -> Settings:
     settings = _settings()
     if settings.provider_token is None:
-        raise SystemExit("PROVIDER_TOKEN is required to run the API.")
+        raise SystemExit("PROVIDER_TOKEN is required to run the API and the worker.")
     return settings
 
 
@@ -90,6 +109,35 @@ def main() -> None:
         access_log=False,
         timeout_graceful_shutdown=20,
     )
+
+
+@asynccontextmanager
+async def worker_for(settings: Settings) -> AsyncIterator[jobs.Worker]:
+    """A worker with its own database pool and provider client, closed on exit."""
+    engine = create_engine(settings.database_url.get_secret_value())
+    provider = _provider(settings)
+    try:
+        sessions = session_factory(engine)
+        handlers = _bookings(settings, sessions, provider).handlers()
+        yield jobs.Worker(sessions, handlers, poll_seconds=settings.worker_poll_seconds)
+    finally:
+        await provider.aclose()
+        await engine.dispose()
+
+
+async def _work(settings: Settings) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        # Finish the job in hand, then exit. What was not started stays queued.
+        signal.signal(signum, lambda *_: loop.call_soon_threadsafe(stop.set))
+    async with worker_for(settings) as worker:
+        await worker.run(stop)
+
+
+def worker() -> None:
+    """Run the background worker (``travel-planner-worker``)."""
+    asyncio.run(_work(_api_settings()))
 
 
 def migrate() -> None:

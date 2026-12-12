@@ -55,13 +55,17 @@ services:
 
   api:
     <<: *backend
-    environment:
+    environment: &api-environment
       <<: *backend-environment
       API_HOST: 0.0.0.0
       PROVIDER_BASE_URL: http://provider-mock:4010/v1
       PROVIDER_TOKEN: ${PROVIDER_TOKEN:?set it in .env}
       PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-5}
       SEARCH_TTL_SECONDS: ${SEARCH_TTL_SECONDS:-60}
+      BOOKING_RETRY_BASE_SECONDS: ${BOOKING_RETRY_BASE_SECONDS:-5}
+      BOOKING_RETRY_MAX_SECONDS: ${BOOKING_RETRY_MAX_SECONDS:-300}
+      BOOKING_RECONCILE_DAYS: ${BOOKING_RECONCILE_DAYS:-7}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -70,6 +74,19 @@ services:
       timeout: 3s
       start_period: 10s
       retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Sends booking requests to the provider and follows them to an outcome. It can be
+  # stopped or killed at any time: its jobs stay in PostgreSQL and are resumed.
+  worker:
+    <<: *backend
+    command: ["travel-planner-worker"]
+    environment: *api-environment
+    healthcheck:
+      disable: true
+    restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully
