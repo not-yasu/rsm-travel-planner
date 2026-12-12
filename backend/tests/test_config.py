@@ -27,6 +27,13 @@ def test_database_url_must_use_the_async_driver(monkeypatch: pytest.MonkeyPatch)
         Settings()
 
 
+def test_an_empty_anthropic_key_means_no_assistant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app:pw@db:5432/app")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+
+    assert Settings().anthropic_api_key is None
+
+
 def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
 

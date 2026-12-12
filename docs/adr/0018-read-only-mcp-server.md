@@ -1,6 +1,6 @@
 # ADR-0018: Read-only MCP server mounted in the API
 
-- Status: Accepted
+- Status: Accepted; the token signing and the read-only layers are refined by [ADR-0034](0034-assistant-implementation.md)
 - Date: 2026-12-10
 
 ## Context

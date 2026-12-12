@@ -37,3 +37,4 @@ Each record states the context, the decision, the alternatives considered and th
 | [0031](0031-booking-flow-and-worker.md) | Booking requests, the worker's steps and held items | Accepted |
 | [0032](0032-budget-view.md) | The budget view and accepted terms on the item | Accepted |
 | [0033](0033-document-generation.md) | Document requests, rendering and repair | Accepted |
+| [0034](0034-assistant-implementation.md) | The assistant's MCP tokens, read-only connections and event stream | Accepted |

@@ -16,7 +16,7 @@ from travel_planner.trips.items import (
     release_item,
 )
 from travel_planner.trips.itinerary import Item, conflicts_with
-from travel_planner.trips.service import Trip, get_trip
+from travel_planner.trips.service import Trip, get_trip, list_trips
 
 router = APIRouter()
 router.include_router(api.router)
@@ -35,6 +35,7 @@ __all__ = [
     "get_itinerary",
     "get_trip",
     "hold_item",
+    "list_trips",
     "plan",
     "release_item",
     "router",

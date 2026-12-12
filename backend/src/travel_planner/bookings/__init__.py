@@ -9,6 +9,7 @@ from travel_planner.bookings.budget import (
     attempts_in,
     budget_in,
     consistent_reads,
+    get_budget,
 )
 from travel_planner.bookings.service import Bookings, BookingView
 
@@ -22,5 +23,6 @@ __all__ = [
     "attempts_in",
     "budget_in",
     "consistent_reads",
+    "get_budget",
     "router",
 ]

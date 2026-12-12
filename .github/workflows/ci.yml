@@ -170,6 +170,17 @@ jobs:
           head -c 5 document.pdf | grep -q '%PDF-'
           # The file served is the one recorded as ready.
           python3 -c 'import hashlib, json; assert hashlib.sha256(open("document.pdf", "rb").read()).hexdigest() == json.load(open("document.json"))["sha256"]'
+      - name: The MCP server demands a token, and the assistant says when it is not configured
+        run: |
+          # CI has no Anthropic key: the assistant must refuse plainly, not fail.
+          mcp=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
+            --header 'Content-Type: application/json' --header 'Accept: application/json, text/event-stream' \
+            --data '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' http://127.0.0.1:8000/mcp/)
+          [ "$mcp" = 401 ] || { echo "/mcp/ without a token answered $mcp" >&2; exit 1; }
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
+          curl --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"message": "Find a hotel"}' "http://127.0.0.1:8000/api/trips/$trip/assistant/messages" > assistant.json
+          python3 -c 'import json; body = json.load(open("assistant.json")); assert body["code"] == "assistant_not_configured", body'
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

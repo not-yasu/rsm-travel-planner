@@ -197,6 +197,26 @@ A trip document is a PDF summary of the trip at one moment: itinerary, costs and
 - **Damaged files are repaired.** A download whose file is missing or does not match its checksum is refused (503 `document_unavailable`) and the document is generated again from its snapshot. Rendering is deterministic, so the new file is byte for byte the original.
 - **Orphans are swept.** Every hour each worker deletes partial files and files no document refers to, once they are an hour old.
 
+## Assistant
+
+A read-only assistant answers questions about a trip using the application's own data through an MCP server ([ADR-0018](../docs/adr/0018-read-only-mcp-server.md) to [ADR-0021](../docs/adr/0021-evaluations.md), [ADR-0034](../docs/adr/0034-assistant-implementation.md)). It needs `ANTHROPIC_API_KEY`; without it the endpoint answers 503 `assistant_not_configured`.
+
+`POST /api/trips/{id}/assistant/messages` (participants, viewers included) takes `{"message": "...", "history": [...]}`, where `history` holds the earlier turns as `{"role", "text"}`, alternating and starting with the user; the server keeps no conversation. The answer is a stream of server-sent events:
+
+| Event | Data |
+| --- | --- |
+| `text` | `{"text"}`: the answer as it is written. |
+| `tool_call` | `{"id", "name", "input"}` |
+| `tool_result` | `{"id", "name", "ok", "error"}` |
+| `done` | Tool calls and token usage. The answer is complete. |
+| `error` | `{"code", "message"}`: `refused`, `incomplete`, `too_many_steps`, `timeout`, `model_unavailable` or `assistant_failed`. Any text before it is an incomplete answer. |
+
+- **MCP at `/mcp/`.** Streamable HTTP, stateless, from the official SDK. Tools: `list_my_trips`, `get_trip`, `get_budget`, `search_offers`, `get_offer`, `get_booking_statuses`. The assistant reaches it inside the API process with a bearer token that names the user and expires in minutes; no other client can get one.
+- **Read-only.** No tool changes an itinerary, a trip or a booking. Tools other than `search_offers` read through a connection pool on which PostgreSQL rejects writes; a search stores only the provider's answer, as the search endpoint does.
+- **The user's permissions.** Every tool runs the same use case and permission check as the REST API, as the user in the token. Asking about another trip by its id gets `trip_not_found`.
+- **Limits.** `ASSISTANT_MAX_TOOL_ROUNDS` rounds of tool calls (8) and `ASSISTANT_TIMEOUT_SECONDS` for the whole answer (120); reaching either ends the stream with an `error`.
+- **Model.** `ASSISTANT_MODEL` (`claude-opus-5-5`) with adaptive thinking at `ASSISTANT_EFFORT` (`medium`), the system prompt and tools cached, and the API's server-side fallback on refusals. Each answer logs `assistant.answer` with its outcome, tool calls and token usage.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
@@ -227,6 +247,8 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_itinerary.py`: against the provider mock running as its own process, with failures injected through its control API. Items carry the provider's schedule and price; the same offer added by six editors at once becomes one item; different offers added at once never conflict; an unavailable, rate-limited, too-slow or unreachable provider gets a prompt 503 and saves nothing; viewers and nonparticipants change nothing; eight simultaneous moves or removals of one item, of which exactly one is saved; items removed by someone else; every warning; a refresh that reports a changed price.
 - `test_itinerary_rules.py`: the warning rules and position arithmetic as pure functions, including which categories conflict and 300 splits of the same gap.
 - `test_search.py`: against the provider mock process. Price, schedule, availability and restrictions labelled as estimates; defaults taken from the trip; one supplier failing or timing out leaves the others' results listed and names it; no matches is `empty`, not a failure; no supplier answering, a rate limit, a provider slower than the timeout or unreachable is a prompt 503 that stores nothing; a stored answer reused by another participant from another process and not across trips or after its window; a partial answer not reused; six identical searches at once sharing one provider call; answers deleted after a day; ranking against the itinerary and budget; nonparticipants unable to tell a search from a missing one.
+- `test_assistant.py`: a scripted model drives the real loop, MCP client and server, tokens, database and provider mock (ADR-0021). The tools the model sees are exactly the read-only set; results go back to the model and are streamed as events; all six tools answer in one round and only a search snapshot is stored; a viewer can ask; a nonparticipant cannot; every tool refuses a trip the user does not participate in; a tool the server does not have, invalid arguments and a provider that does not answer come back as errors; the tools' connections cannot write; too many rounds, a timeout, a refusal, a cut-off answer and an unreachable model end with an error event, never `done`; the MCP endpoint rejects missing, malformed and foreign tokens; tokens expire and cannot be altered.
+- `evals/test_assistant_model.py`: the model-backed evaluation, deselected unless `-m model` (see [Evaluations](../README.md#evaluations)).
 - `test_ranking.py`: the order and the reasons as a pure function: budget before conflicts before price, a stay never conflicting with an event, expired quotes flagged, unavailable offers counted.
 - `test_trips.py`: creating a trip and finding it again from another session and process; invalid input explained with nothing saved; each request tried as viewer, editor and organizer against the permission matrix; a nonparticipant getting the same answer as for a missing trip; sharing by email, changing a role, and removal taking effect on the next request; the organizer fixed, also in the database; `If-Match` missing, malformed and stale; eight simultaneous changes to one version, of which exactly one is saved.
 - `test_policy.py`: the permission matrix of ADR-0017 row by row; the USD wire format.

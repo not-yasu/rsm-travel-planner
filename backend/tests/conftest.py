@@ -30,6 +30,7 @@ from testcontainers.community.postgres import PostgresContainer
 from travel_planner import access, migrations
 from travel_planner.access.api import CSRF_HEADER
 from travel_planner.app import create_app, worker_for
+from travel_planner.assistant import Model
 from travel_planner.config import Settings
 from travel_planner.observability import configure_logging
 
@@ -80,7 +81,9 @@ def migrated_database_url(database_url: str) -> str:
 
 
 def make_app(database_url: str = UNREACHABLE_DATABASE_URL, **settings: Any) -> FastAPI:
-    return create_app(Settings(database_url=database_url, **settings))
+    """The API with these settings; ``model`` replaces the Anthropic model."""
+    model: Model | None = settings.pop("model", None)
+    return create_app(Settings(database_url=database_url, **settings), assistant_model=model)
 
 
 def run_sql(database_url: str, statement: str, **parameters: Any) -> list[Any]:

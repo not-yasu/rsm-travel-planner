@@ -37,11 +37,24 @@ class Settings(BaseSettings):
     documents_dir: Path = Path("var/documents")
     # Attempts to store a document's file before it is reported as failed.
     document_max_tries: int = Field(default=5, gt=0)
+    # The assistant (ADR-0019, ADR-0020, ADR-0034). Without an API key it answers 503.
+    anthropic_api_key: SecretStr | None = None
+    assistant_model: str = "claude-opus-5-5"
+    assistant_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    # Rounds of tool calls per message, and the time a whole answer may take.
+    assistant_max_tool_rounds: int = Field(default=8, gt=0)
+    assistant_timeout_seconds: float = Field(default=120, gt=0)
     # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
     auth_dev_login: bool = False
     session_ttl_hours: int = Field(default=168, gt=0)
     # Only local development over plain HTTP turns this off.
     session_cookie_secure: bool = True
+
+    @field_validator("anthropic_api_key", mode="before")
+    @classmethod
+    def _unset_when_empty(cls, value: object) -> object:
+        # Compose passes an unset variable as an empty string: no key, no assistant.
+        return None if value == "" else value
 
     @field_validator("database_url")
     @classmethod
