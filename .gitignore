@@ -36,6 +36,7 @@ yarn-error.log*
 *.log
 logs/
 tmp/
+provider-mock/data/
 
 # --- Editors and IDEs ----------------------------------------------------
 .idea/

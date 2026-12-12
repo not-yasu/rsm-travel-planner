@@ -34,6 +34,44 @@ jobs:
           # Branch protection is a local guard; CI legitimately runs on main and develop.
           SKIP: no-commit-to-branch
 
+  provider-mock:
+    name: Provider mock
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: provider-mock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: provider-mock/uv.lock
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - name: Tests, including the contract check
+        run: uv run pytest
+      - name: Build image
+        run: docker build --tag provider-mock:ci .
+      - name: Smoke test the image
+        env:
+          # The contract's documented demo token, accepted by the mock by default.
+          PROVIDER_TOKEN: travel-demo-token
+        run: |
+          docker run --detach --name provider-mock --publish 4010:4010 provider-mock:ci
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:4010/healthz && break
+            sleep 1
+          done
+          curl --fail --silent --show-error http://127.0.0.1:4010/v1/offers/search \
+            -H "Authorization: Bearer ${PROVIDER_TOKEN}" -H 'Content-Type: application/json' \
+            -d '{"category":"activity","destination":"Rome","startsOn":"2030-06-10","endsOn":"2030-06-10","travelers":2}'
+      - name: Container logs
+        if: always()
+        run: docker logs provider-mock || true
+
   assignment-integrity:
     name: Assignment files unchanged
     runs-on: ubuntu-latest

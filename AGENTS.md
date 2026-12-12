@@ -30,7 +30,13 @@ Decisions live in `docs/adr/`. Assumptions and open questions live in `docs/assu
 - Frontend: TypeScript, React, Vite and TanStack Query, managed with pnpm.
 - Architecture: see the [ADR index](docs/adr/README.md). Read the ADR covering an area before changing it; a change that contradicts an ADR needs a new ADR that supersedes it.
 
-Component commands are added here as each component is scaffolded.
+Component commands (run from the component's directory):
+
+| Component | Install | Check |
+| --- | --- | --- |
+| `provider-mock/` | `uv sync` | `uv run mypy && uv run pytest` |
+
+Each component documents itself in its own README. Component commands are added here as each component is scaffolded.
 
 ## Workflow
 

@@ -19,7 +19,9 @@ Travel planning platform built as a take-home assignment: shared trips with role
 │   ├── adr/             # Architecture decision records
 │   ├── assumptions.md   # Assumptions and open questions
 │   └── ai-usage.md      # How AI was used and how its output was verified
+├── provider-mock/       # Mock of the external provider contract (FastAPI + SQLite)
 ├── .github/             # CI workflows, PR template, Dependabot
+├── .env.example         # Every environment variable, with example values
 ├── AGENTS.md            # Rules for AI coding agents (imported by CLAUDE.md)
 └── ruff.toml            # Shared Python lint/format configuration
 ```
@@ -30,7 +32,7 @@ Travel planning platform built as a take-home assignment: shared trips with role
 - [uv](https://docs.astral.sh/uv/): Python toolchain and dependencies
 - Node.js 20+ and [pnpm](https://pnpm.io/): frontend
 - [pre-commit](https://pre-commit.com/): `uv tool install pre-commit`
-- Docker: _TBD (local dependencies)_
+- Docker: container images and, later, the full local environment
 
 ## Getting started
 
@@ -40,7 +42,17 @@ cd rsm-travel-planner
 pre-commit install   # installs the pre-commit and commit-msg hooks
 ```
 
-_TBD: running the application, the provider mock and their dependencies; example configuration._
+Configuration comes from environment variables; [.env.example](.env.example) lists all of them. Copy it to `.env` to run locally.
+
+The provider mock runs on its own; see [provider-mock/README.md](provider-mock/README.md) for its fixture catalogue and the control API used to reproduce failure scenarios:
+
+```bash
+cp .env.example .env
+cd provider-mock
+uv run --env-file ../.env provider-mock   # http://127.0.0.1:4010/v1
+```
+
+_TBD: running the application and its dependencies._
 
 ## Quality checks
 
@@ -50,10 +62,13 @@ _TBD: running the application, the provider mock and their dependencies; example
 | Conventional Commits message | `commit-msg` hook | Local hooks |
 | Conventional Commits PR title | `.github/workflows/pr-title.yml` | CI |
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
+| Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
 
 ## Tests
 
-_TBD: suites, priorities, coverage and limitations._
+- **Provider mock** ([provider-mock/tests](provider-mock/tests)): the mock is checked against the unchanged contract with Schemathesis, and its guarantees (exactly one booking under concurrent identical requests, idempotent replay, outcomes that never reverse, durability across restarts, a booking committed before its response is lost) have dedicated tests. See [provider-mock/README.md](provider-mock/README.md#tests).
+
+_TBD: application suites, priorities, coverage and limitations._
 
 ## Evaluations
 
