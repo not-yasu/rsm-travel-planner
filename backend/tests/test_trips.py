@@ -25,6 +25,7 @@ TRIP: dict[str, Any] = {
     "destinations": ["Lisbon", "Porto"],
     "start_date": "2027-04-10",
     "end_date": "2027-04-17",
+    "travelers": 2,
     "budget": {"amount": "2500.00", "currency": "USD"},
 }
 
@@ -104,6 +105,9 @@ def test_names_and_destinations_are_trimmed(sign_in: SignIn) -> None:
         ({"destinations": ["Lisbon", " "]}, "destinations"),
         ({"start_date": "2027-02-30"}, "start_date"),
         ({"end_date": "2027-04-09"}, "end_date"),
+        ({"travelers": 0}, "travelers"),
+        ({"travelers": 21}, "travelers"),
+        ({"travelers": "two"}, "travelers"),
         ({"budget": _budget("0.00")}, "budget"),
         ({"budget": _budget("-10.00")}, "amount"),
         ({"budget": _budget("2500")}, "amount"),

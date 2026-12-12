@@ -19,6 +19,8 @@ from travel_planner.trips.service import StaleVersionError, Trip
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Destinations = Annotated[list[Name], Field(min_length=1, max_length=20)]
+# The provider's own limits for a party (docs/assignment/openAPI.json).
+Travelers = Annotated[int, Field(ge=1, le=20)]
 
 
 def _positive(budget: Money) -> Money:
@@ -34,6 +36,7 @@ class TripIn(BaseModel):
     destinations: Destinations
     start_date: date
     end_date: date
+    travelers: Travelers
     budget: Money
 
     @model_validator(mode="after")
@@ -53,6 +56,7 @@ class TripPatch(BaseModel):
     destinations: Destinations | None = None
     start_date: date | None = None
     end_date: date | None = None
+    travelers: Travelers | None = None
     budget: Money | None = None
 
     @model_validator(mode="after")
@@ -86,6 +90,7 @@ class TripOut(BaseModel):
     destinations: list[str]
     start_date: date
     end_date: date
+    travelers: int
     budget: Money
     # Send it back as If-Match ("<version>") when changing the trip.
     version: int
@@ -103,6 +108,7 @@ class TripOut(BaseModel):
             destinations=trip.destinations,
             start_date=trip.start_date,
             end_date=trip.end_date,
+            travelers=trip.travelers,
             budget=usd(trip.budget),
             version=trip.version,
             role=trip.role,
@@ -153,6 +159,7 @@ async def create_trip(
         destinations=body.destinations,
         start_date=body.start_date,
         end_date=body.end_date,
+        travelers=body.travelers,
         budget=body.budget.amount,
     )
     response.headers["Location"] = f"/api/trips/{trip.id}"

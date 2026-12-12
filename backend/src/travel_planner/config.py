@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     provider_base_url: str = "http://127.0.0.1:4010/v1"
     provider_token: SecretStr | None = None
     provider_timeout_seconds: float = Field(default=5, gt=0)
+    # How long a stored search answers the same query for the same trip (ADR-0013).
+    search_ttl_seconds: int = Field(default=60, ge=0)
     # Passwordless sign-in as a seeded test user (ADR-0016). Off unless enabled explicitly.
     auth_dev_login: bool = False
     session_ttl_hours: int = Field(default=168, gt=0)

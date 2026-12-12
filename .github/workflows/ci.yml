@@ -124,12 +124,17 @@ jobs:
           # An unknown offer is answered 422 only if the provider itself said 404.
           trip=$(curl --fail --silent --show-error --cookie cookies.txt \
             --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
-            --data '{"name": "CI", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "budget": {"amount": "100.00", "currency": "USD"}}' \
+            --data '{"name": "CI", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "100.00", "currency": "USD"}}' \
             http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie cookies.txt \
             --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
             --data '{"offer_id": "no-such-offer"}' "http://127.0.0.1:8000/api/trips/$trip/items")
           test "$status" = 422
+          # A search goes through the provider's suppliers and is stored.
+          curl --fail --silent --show-error --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"category": "accommodation"}' "http://127.0.0.1:8000/api/trips/$trip/searches" \
+            | python3 -c 'import json, sys; search = json.load(sys.stdin); assert search["outcome"] == "complete" and search["results"], search'
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

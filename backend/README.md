@@ -32,6 +32,7 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | `PROVIDER_BASE_URL` | `http://127.0.0.1:4010/v1` | Base URL of the travel provider's contract. |
 | `PROVIDER_TOKEN` | required by the API | Bearer token for the provider. The migration and seed commands do not need it. |
 | `PROVIDER_TIMEOUT_SECONDS` | `5` | How long a provider call may take before it is reported as unavailable. |
+| `SEARCH_TTL_SECONDS` | `60` | How long a stored search answers the same query for the same trip. |
 | `SESSION_COOKIE_SECURE` | `true` | Sends the session cookie over HTTPS only; `false` only for local development over HTTP. |
 
 ## Operational behavior
@@ -74,7 +75,7 @@ curl --cookie cookies.txt http://127.0.0.1:8000/api/me
 | `POST /api/trips/{id}/members` | Organizer | `{"email", "role"}` with `viewer` or `editor`: grants access or changes it. |
 | `DELETE /api/trips/{id}/members/{user_id}` | Organizer | Removes access, effective on that person's next request. |
 
-A trip has a name, one or more destinations in order, a start and an end date, and a budget ([ADR-0028](../docs/adr/0028-trip-record-and-membership.md)):
+A trip has a name, one or more destinations in order, a start and an end date, a party size and a budget ([ADR-0028](../docs/adr/0028-trip-record-and-membership.md)):
 
 ```json
 {
@@ -82,6 +83,7 @@ A trip has a name, one or more destinations in order, a start and an end date, a
   "destinations": ["Lisbon", "Porto"],
   "start_date": "2027-04-10",
   "end_date": "2027-04-17",
+  "travelers": 2,
   "budget": {"amount": "2500.00", "currency": "USD"}
 }
 ```
@@ -93,7 +95,7 @@ A trip has a name, one or more destinations in order, a start and an end date, a
   - with a version that is no longer current: 412 (`version_conflict`), with the trip as it is now in `current`, who changed it, and its `ETag`. Nothing of the refused change is saved;
   - the comparison and the write are one `UPDATE ... WHERE version = :expected`, so of several simultaneous changes to the same version exactly one is saved.
 - **The organizer** is the creator and cannot be changed or removed (409 `organizer_is_fixed`); the database also allows only one organizer row per trip.
-- **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`. `uv run lint-imports` checks both.
+- **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`; `search` sits above `trips` in the same way. `uv run lint-imports` checks it.
 
 ## Itinerary
 
@@ -125,12 +127,27 @@ An item is a provider offer the group selected, with a copy of the terms the pro
 
   The scheduling rules are simplified, and the response states them in `rules`: travel time between places is ignored, an accommodation does not conflict with what happens during the stay, and days are the local dates the provider gives.
 
+## Search
+
+A search asks the provider for the options of one category and stores the answer ([ADR-0013](../docs/adr/0013-search-snapshots.md), [ADR-0030](../docs/adr/0030-search-execution-and-reuse.md)).
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `POST /api/trips/{id}/searches` | Participants | `{"category"}` plus optional `destination`, `origin` (required for transport), `starts_on`, `ends_on`, `travelers`; what is omitted comes from the trip. 201 with a new answer, 200 when a stored one is reused. |
+| `GET /api/searches/{search}` | Participants of its trip | The stored answer, ranked against the trip as it is now. |
+
+- **Four outcomes.** `outcome` is `complete`, `partial` (the suppliers that failed are in `suppliers_failed`; the others' results are listed) or `empty`. A failed search, where no supplier answered, is 503 (`provider_unavailable`) with `Retry-After`, and nothing is stored.
+- **Freshness.** Every answer says when the provider searched (`searched_at`), when it arrived (`fetched_at`), how old it is (`age_seconds`) and until when the same query reuses it (`fresh_until`). Each result has its `valid_until` and whether it has `expired`. Prices are `price_status: "estimate"`: a search holds nothing and guarantees no price.
+- **Reuse.** The same query for the same trip within `SEARCH_TTL_SECONDS` gets the stored answer without calling the provider. Partial answers are not reused. Identical searches arriving together at one API process share a single provider call.
+- **Ranking** ([ADR-0014](../docs/adr/0014-search-relevance.md), [ranking.py](src/travel_planner/search/ranking.py)). Unavailable offers are left out and counted. The rest are ordered: not yet in the itinerary, within the remaining budget, without a schedule conflict, cheaper. Each result lists its `reasons`, and the order is recomputed on every read from the current itinerary and budget.
+- Answers are kept for 24 hours.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0005 -m "add searches"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0006 -m "add bookings"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -150,6 +167,8 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
 - `test_itinerary.py`: against the provider mock running as its own process, with failures injected through its control API. Items carry the provider's schedule and price; the same offer added by six editors at once becomes one item; different offers added at once never conflict; an unavailable, rate-limited, too-slow or unreachable provider gets a prompt 503 and saves nothing; viewers and nonparticipants change nothing; eight simultaneous moves or removals of one item, of which exactly one is saved; items removed by someone else; every warning; a refresh that reports a changed price.
 - `test_itinerary_rules.py`: the warning rules and position arithmetic as pure functions, including which categories conflict and 300 splits of the same gap.
+- `test_search.py`: against the provider mock process. Price, schedule, availability and restrictions labelled as estimates; defaults taken from the trip; one supplier failing or timing out leaves the others' results listed and names it; no matches is `empty`, not a failure; no supplier answering, a rate limit, a provider slower than the timeout or unreachable is a prompt 503 that stores nothing; a stored answer reused by another participant from another process and not across trips or after its window; a partial answer not reused; six identical searches at once sharing one provider call; answers deleted after a day; ranking against the itinerary and budget; nonparticipants unable to tell a search from a missing one.
+- `test_ranking.py`: the order and the reasons as a pure function: budget before conflicts before price, a stay never conflicting with an event, expired quotes flagged, unavailable offers counted.
 - `test_trips.py`: creating a trip and finding it again from another session and process; invalid input explained with nothing saved; each request tried as viewer, editor and organizer against the permission matrix; a nonparticipant getting the same answer as for a missing trip; sharing by email, changing a role, and removal taking effect on the next request; the organizer fixed, also in the database; `If-Match` missing, malformed and stale; eight simultaneous changes to one version, of which exactly one is saved.
 - `test_policy.py`: the permission matrix of ADR-0017 row by row; the USD wire format.
 - `test_access.py`: sign-in and the current user; a session that survives an API restart, ends at sign-out even for a copied token, and expires; only the token's hash is stored; cookie attributes; the CSRF header; the development login disabled; the seed command run twice and refused where the login is off.
