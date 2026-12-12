@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 
-from travel_planner import access, health, migrations, trips
+from travel_planner import access, health, migrations, search, trips
 from travel_planner.config import Settings
 from travel_planner.db import create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
@@ -31,6 +31,9 @@ def create_app(settings: Settings) -> FastAPI:
             timeout_seconds=settings.provider_timeout_seconds,
         )
         app.state.provider = provider
+        app.state.searches = search.Searches(
+            app.state.sessions, provider, ttl_seconds=settings.search_ttl_seconds
+        )
         try:
             yield
         finally:
@@ -53,6 +56,7 @@ def create_app(settings: Settings) -> FastAPI:
     api = APIRouter(prefix="/api", dependencies=[Depends(access.require_csrf_header)])
     api.include_router(access.router)
     api.include_router(trips.router)
+    api.include_router(search.router)
     app.include_router(api)
     return app
 

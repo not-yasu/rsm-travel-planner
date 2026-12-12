@@ -28,6 +28,7 @@ class Trip:
     destinations: list[str]
     start_date: date
     end_date: date
+    travelers: int
     budget: Decimal
     version: int
     created_at: datetime
@@ -51,6 +52,7 @@ def _trip(record: TripRecord, role: Role, users: dict[uuid.UUID, User]) -> Trip:
         destinations=list(record.destinations),
         start_date=record.start_date,
         end_date=record.end_date,
+        travelers=record.travelers,
         budget=record.budget,
         version=record.version,
         created_at=record.created_at,
@@ -72,6 +74,7 @@ async def create_trip(
     destinations: list[str],
     start_date: date,
     end_date: date,
+    travelers: int,
     budget: Decimal,
 ) -> Trip:
     """Create a trip; its creator becomes the organizer in the same transaction."""
@@ -81,6 +84,7 @@ async def create_trip(
             destinations=destinations,
             start_date=start_date,
             end_date=end_date,
+            travelers=travelers,
             budget=budget,
             updated_by=user.id,
         )

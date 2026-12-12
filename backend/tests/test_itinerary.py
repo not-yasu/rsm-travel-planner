@@ -29,6 +29,7 @@ TRIP: dict[str, Any] = {
     "destinations": ["Lisbon"],
     "start_date": "2027-04-10",
     "end_date": "2027-04-17",
+    "travelers": 2,
     "budget": {"amount": "2500.00", "currency": "USD"},
 }
 HOTEL = "hotel-lis-alfama_20270410_20270413_p2"  # 3 nights, 420.00

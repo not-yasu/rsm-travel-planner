@@ -29,6 +29,7 @@ class TripRecord(Base):
         CheckConstraint("cardinality(destinations) >= 1", name="has_destination"),
         CheckConstraint("end_date >= start_date", name="dates_in_order"),
         CheckConstraint("budget > 0", name="budget_positive"),
+        CheckConstraint("travelers BETWEEN 1 AND 20", name="travelers_in_range"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -38,6 +39,8 @@ class TripRecord(Base):
     # Calendar dates at the destination, not instants.
     start_date: Mapped[date]
     end_date: Mapped[date]
+    # The party size; searches use it unless told otherwise (ADR-0030).
+    travelers: Mapped[int]
     # USD (ADR-0012).
     budget: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     # Incremented by every update; writers must present the one they read (ADR-0009).

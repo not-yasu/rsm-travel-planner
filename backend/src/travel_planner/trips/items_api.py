@@ -19,9 +19,6 @@ from travel_planner.trips.api import UserRef, expected_version
 from travel_planner.trips.items import ItemView, Itinerary, StaleItemError
 from travel_planner.trips.itinerary import RULES, Category
 
-# When the provider sends no Retry-After of its own.
-DEFAULT_RETRY_AFTER_SECONDS = 5
-
 
 class ItemIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -165,18 +162,6 @@ def _stale(stale: StaleItemError) -> Problem:
     )
 
 
-def _provider_unavailable(error: ProviderUnavailableError, consequence: str) -> Problem:
-    retry_after = error.retry_after or DEFAULT_RETRY_AFTER_SECONDS
-    return Problem(
-        503,
-        f"The travel provider did not answer ({error.reason}), so {consequence}. "
-        f"Try again in {retry_after} seconds.",
-        code="provider_unavailable",
-        extra={"reason": error.reason, "retry_after_seconds": retry_after},
-        headers={"Retry-After": str(retry_after)},
-    )
-
-
 type _Responses = dict[int | str, dict[str, Any]]
 _read_errors: _Responses = {
     401: {"description": "No valid session."},
@@ -225,7 +210,7 @@ async def add_item(
             state.sessions, state.provider, user, trip_id, body.offer_id
         )
     except ProviderUnavailableError as error:
-        raise _provider_unavailable(error, "nothing was added") from None
+        raise error.problem("nothing was added") from None
     if not created:
         response.status_code = 200
     response.headers["ETag"] = _etag(view)
@@ -292,6 +277,6 @@ async def refresh_item(
             state.sessions, state.provider, user, trip_id, item_id
         )
     except ProviderUnavailableError as error:
-        raise _provider_unavailable(error, "the item keeps the terms it had") from None
+        raise error.problem("the item keeps the terms it had") from None
     response.headers["ETag"] = _etag(view)
     return RefreshOut(item=ItemOut.of(view), changed=changed)

@@ -61,15 +61,27 @@ class Warning:
     details: dict[str, Any] | None = None
 
 
-def _overlap(first: Item, second: Item) -> bool:
-    # Half-open intervals: one ending exactly when the next starts is not a conflict.
-    return first.starts_at < second.ends_at and second.starts_at < first.ends_at
+def conflicts_with(
+    category: Category, starts_at: datetime, ends_at: datetime, items: list[Item]
+) -> list[Item]:
+    """The items that something of this category and schedule would conflict with.
+
+    Two stays conflict, and so do two things one has to be present at; never a stay
+    against an event. Intervals are half-open: one ending exactly when the next starts
+    is not a conflict.
+    """
+    stay = category == "accommodation"
+    return [
+        item
+        for item in items
+        if (item.category == "accommodation") == stay
+        and starts_at < item.ends_at
+        and item.starts_at < ends_at
+    ]
 
 
 def _conflicting(first: Item, second: Item) -> bool:
-    stays = (first.category == "accommodation", second.category == "accommodation")
-    # Two stays, or two things one has to be present at; never a stay against an event.
-    return stays[0] == stays[1] and _overlap(first, second)
+    return bool(conflicts_with(first.category, first.starts_at, first.ends_at, [second]))
 
 
 def _nights(items: list[Item]) -> set[date]:
