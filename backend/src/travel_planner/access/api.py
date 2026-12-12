@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from travel_planner.access import service
-from travel_planner.access.service import User
+from travel_planner.access.policy import Role
+from travel_planner.access.service import Member, User
 from travel_planner.config import Settings
 from travel_planner.problems import Problem
 
@@ -137,3 +138,65 @@ async def logout(request: Request, response: Response) -> None:
 @router.get("/me", response_model=UserOut, responses=_unauthenticated)
 async def me(user: CurrentUser) -> User:
     return user
+
+
+class MemberIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=320, examples=["bruno@example.test"])
+    # The organizer is the creator of the trip and is never granted (ADR-0028).
+    role: Literal[Role.VIEWER, Role.EDITOR]
+
+
+class MemberOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user: UserOut
+    role: Role
+
+
+_trip_errors: _Responses = {
+    **_unauthenticated,
+    403: {"description": "Your role on the trip does not allow this."},
+    404: {"description": "No such trip, or you are not a participant."},
+}
+
+
+@router.get(
+    "/trips/{trip_id}/members",
+    response_model=list[MemberOut],
+    responses={**_unauthenticated, 404: _trip_errors[404]},
+)
+async def members(trip_id: uuid.UUID, user: CurrentUser, request: Request) -> list[Member]:
+    """Everyone with access to the trip. Any participant can see the list."""
+    return await service.list_members(request.app.state.sessions, user, trip_id)
+
+
+@router.post(
+    "/trips/{trip_id}/members",
+    response_model=MemberOut,
+    responses={
+        **_trip_errors,
+        409: {"description": "The organizer cannot be changed."},
+        422: {"description": "Invalid request, or no user has that email."},
+    },
+)
+async def set_member(
+    trip_id: uuid.UUID, body: MemberIn, user: CurrentUser, request: Request
+) -> Member:
+    """Give a user view or edit access, or change it. Repeating the request is harmless."""
+    return await service.set_member(
+        request.app.state.sessions, user, trip_id, body.email, Role(body.role)
+    )
+
+
+@router.delete(
+    "/trips/{trip_id}/members/{user_id}",
+    status_code=204,
+    responses={**_trip_errors, 409: {"description": "The organizer cannot be removed."}},
+)
+async def remove_member(
+    trip_id: uuid.UUID, user_id: uuid.UUID, user: CurrentUser, request: Request
+) -> None:
+    """Take a participant's access away, effective on their next request."""
+    await service.remove_member(request.app.state.sessions, user, trip_id, user_id)

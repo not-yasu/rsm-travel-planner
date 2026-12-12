@@ -1,10 +1,30 @@
-"""Identity and sessions (ADR-0016).
+"""Identity, sessions, trip membership and authorization (ADR-0016, ADR-0017).
 
-Other modules use only what this package exports: the ``User`` value, the ``CurrentUser``
-dependency and the service functions. Tables and ORM models stay private to it (ADR-0002).
+Other modules use only what this package exports. Tables and ORM models stay private to
+it (ADR-0002); import-linter enforces that.
 """
 
 from travel_planner.access.api import CurrentUser, require_csrf_header, router
-from travel_planner.access.service import User, seed_test_users
+from travel_planner.access.policy import Action, Role
+from travel_planner.access.service import (
+    User,
+    add_organizer,
+    authorize,
+    seed_test_users,
+    trip_roles,
+    users_by_id,
+)
 
-__all__ = ["CurrentUser", "User", "require_csrf_header", "router", "seed_test_users"]
+__all__ = [
+    "Action",
+    "CurrentUser",
+    "Role",
+    "User",
+    "add_organizer",
+    "authorize",
+    "require_csrf_header",
+    "router",
+    "seed_test_users",
+    "trip_roles",
+    "users_by_id",
+]

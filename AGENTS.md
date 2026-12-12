@@ -34,7 +34,7 @@ Component commands (run from the component's directory):
 
 | Component | Install | Check |
 | --- | --- | --- |
-| `backend/` | `uv sync` | `uv run mypy && uv run pytest` (needs Docker for PostgreSQL) |
+| `backend/` | `uv sync` | `uv run mypy && uv run lint-imports && uv run pytest` (needs Docker for PostgreSQL) |
 | `provider-mock/` | `uv sync` | `uv run mypy && uv run pytest` |
 
 Each component documents itself in its own README. Component commands are added here as each component is scaffolded.

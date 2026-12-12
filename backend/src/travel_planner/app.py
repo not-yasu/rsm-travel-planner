@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 
-from travel_planner import access, health, migrations
+from travel_planner import access, health, migrations, trips
 from travel_planner.config import Settings
 from travel_planner.db import create_engine, session_factory
 from travel_planner.observability import RequestContextMiddleware, configure_logging
@@ -43,6 +43,7 @@ def create_app(settings: Settings) -> FastAPI:
     # Everything under /api is reachable with the session cookie, so all of it is CSRF-checked.
     api = APIRouter(prefix="/api", dependencies=[Depends(access.require_csrf_header)])
     api.include_router(access.router)
+    api.include_router(trips.router)
     app.include_router(api)
     return app
 

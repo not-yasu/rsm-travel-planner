@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Text, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from travel_planner.db import Base
@@ -32,3 +32,28 @@ class SessionRecord(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TripMemberRecord(Base):
+    """A user's role on a trip. Who is not here is, to that trip, nobody (ADR-0017)."""
+
+    __tablename__ = "trip_members"
+    __table_args__ = (
+        CheckConstraint("role IN ('viewer', 'editor', 'organizer')", name="role"),
+        # The creator is the only organizer (ADR-0028).
+        Index(
+            "uq_trip_members_one_organizer",
+            "trip_id",
+            unique=True,
+            postgresql_where=text("role = 'organizer'"),
+        ),
+    )
+
+    trip_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("trips.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    role: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

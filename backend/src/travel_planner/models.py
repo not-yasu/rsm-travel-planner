@@ -5,5 +5,6 @@ schema drift test see the complete metadata.
 """
 
 from travel_planner.access import models as access_models
+from travel_planner.trips import models as trips_models
 
-__all__ = ["access_models"]
+__all__ = ["access_models", "trips_models"]

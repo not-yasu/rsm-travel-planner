@@ -31,3 +31,4 @@ Each record states the context, the decision, the alternatives considered and th
 | [0025](0025-deployment.md) | Deployment on managed container services | Accepted |
 | [0026](0026-observability.md) | Observability with structured logs, persisted correlation ids and OpenTelemetry | Accepted |
 | [0027](0027-session-storage-and-test-users.md) | Hashed session tokens, fixed expiry and a seed command for test users | Accepted |
+| [0028](0028-trip-record-and-membership.md) | Trip record, a single organizer and sharing by email | Accepted |

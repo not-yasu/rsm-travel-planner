@@ -59,12 +59,45 @@ curl --cookie cookies.txt http://127.0.0.1:8000/api/me
 - **CSRF.** Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` must send the `X-Requested-With` header (any value), or it is rejected with 403 (`csrf_header_required`).
 - **Disabled by default.** Without `AUTH_DEV_LOGIN=true` the two `dev-` endpoints answer 404 and the seed command refuses to run.
 
+## Trips and sharing
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `POST /api/trips` | Anyone signed in | Creates a trip; its creator is its organizer. 201 with `Location` and `ETag`. |
+| `GET /api/trips` | Anyone signed in | The trips you participate in, with your `role` on each. |
+| `GET /api/trips/{id}` | Participants | The trip and its `ETag`. |
+| `PATCH /api/trips/{id}` | Organizer | Changes only the fields sent. Requires `If-Match`. |
+| `GET /api/trips/{id}/members` | Participants | Everyone with access and their role. |
+| `POST /api/trips/{id}/members` | Organizer | `{"email", "role"}` with `viewer` or `editor`: grants access or changes it. |
+| `DELETE /api/trips/{id}/members/{user_id}` | Organizer | Removes access, effective on that person's next request. |
+
+A trip has a name, one or more destinations in order, a start and an end date, and a budget ([ADR-0028](../docs/adr/0028-trip-record-and-membership.md)):
+
+```json
+{
+  "name": "Portugal in spring",
+  "destinations": ["Lisbon", "Porto"],
+  "start_date": "2027-04-10",
+  "end_date": "2027-04-17",
+  "budget": {"amount": "2500.00", "currency": "USD"}
+}
+```
+
+- **Money** is USD only and travels as a string with exactly two decimals, the provider's `Money` shape. A JSON number is rejected, because a float cannot hold most cent values exactly ([ADR-0012](../docs/adr/0012-money-and-rounding.md), [money.py](src/travel_planner/money.py)).
+- **Permissions** come from one function, `access.authorize(session, user, trip_id, action)`, called inside the transaction of every use case ([ADR-0017](../docs/adr/0017-authorization.md), [policy.py](src/travel_planner/access/policy.py)). Someone who is not a participant gets the same 404 (`trip_not_found`) as for a trip that does not exist. A participant whose role is not enough gets 403 (`role_not_allowed`) naming their role and the one required.
+- **Concurrent changes** ([ADR-0009](../docs/adr/0009-optimistic-concurrency.md)). Every trip has a `version`, returned as the `ETag` (`"3"`). `PATCH` must send it back in `If-Match`:
+  - without `If-Match`: 428 (`precondition_required`), so no client overwrites blindly;
+  - with a version that is no longer current: 412 (`version_conflict`), with the trip as it is now in `current`, who changed it, and its `ETag`. Nothing of the refused change is saved;
+  - the comparison and the write are one `UPDATE ... WHERE version = :expected`, so of several simultaneous changes to the same version exactly one is saved.
+- **The organizer** is the creator and cannot be changed or removed (409 `organizer_is_fixed`); the database also allows only one organizer row per trip.
+- **Module boundaries** ([ADR-0002](../docs/adr/0002-modular-monolith.md)). `trips` uses `access` only through what `travel_planner.access` exports, and `access` never imports `trips`. `uv run lint-imports` checks both.
+
 ## Migrations
 
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0003 -m "add trips"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0004 -m "add itinerary items"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -74,6 +107,7 @@ Review the generated file before committing: autogenerate misses renames and dat
 ```bash
 uv run pytest   # needs Docker: PostgreSQL runs in testcontainers
 uv run mypy
+uv run lint-imports
 ```
 
 Each test that needs a database gets a new, empty one in a shared PostgreSQL container ([ADR-0022](../docs/adr/0022-testing-strategy.md)). Without Docker, set `TEST_POSTGRES_URL` to the `postgresql+asyncpg://` URL of an existing server, as a user allowed to create databases.
@@ -81,5 +115,7 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_health.py`: liveness without a database; readiness with an unreachable database, before migrations, when current, and after a newer release migrated the schema.
 - `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four `travel-planner-migrate` processes started at once all succeed and leave one version row.
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
+- `test_trips.py`: creating a trip and finding it again from another session and process; invalid input explained with nothing saved; each request tried as viewer, editor and organizer against the permission matrix; a nonparticipant getting the same answer as for a missing trip; sharing by email, changing a role, and removal taking effect on the next request; the organizer fixed, also in the database; `If-Match` missing, malformed and stale; eight simultaneous changes to one version, of which exactly one is saved.
+- `test_policy.py`: the permission matrix of ADR-0017 row by row; the USD wire format.
 - `test_access.py`: sign-in and the current user; a session that survives an API restart, ends at sign-out even for a copied token, and expires; only the token's hash is stored; cookie attributes; the CSRF header; the development login disabled; the seed command run twice and refused where the login is off.
 - `test_config.py`: settings from the environment, validation of `DATABASE_URL`, secrets kept out of `repr`.
