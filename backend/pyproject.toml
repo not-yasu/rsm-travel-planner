@@ -51,7 +51,14 @@ addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 # A test stuck longer than this dumps every thread's traceback, so a hang in CI is diagnosable.
 faulthandler_timeout = 120
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # FastAPI builds each route's parameters on its first request and silences this
+    # pydantic warning there with warnings.catch_warnings(), which is not thread-safe:
+    # simultaneous first requests in tests can restore "error" in the middle of another
+    # thread's build and turn the silenced warning into a 500. Ignore it as FastAPI does.
+    "ignore::pydantic.warnings.UnsupportedFieldAttributeWarning",
+]
 
 # Module boundaries (ADR-0002), checked with `uv run lint-imports`.
 [tool.importlinter]
