@@ -182,6 +182,8 @@ class Bookings:
             existing = await self._holding(session, item_id)
             if existing is not None:
                 return await self._view(session, existing), False
+            # What is being booked is what the item shows from now on.
+            await trips.accept_terms(session, item_id, offer, user.id)
             earlier = await session.scalar(
                 select(func.count()).where(BookingRecord.item_id == item_id)
             )

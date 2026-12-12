@@ -1,14 +1,16 @@
-"""HTTP surface of bookings: an explicit request, and an outcome that is never guessed."""
+"""HTTP surface of bookings and of the budget they confirm: explicit requests, outcomes that
+are never guessed, and costs that say how certain they are."""
 
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from travel_planner.access import CurrentUser
+from travel_planner.bookings.budget import RULES, Budget, Line, LineStatus, get_budget
 from travel_planner.bookings.service import Bookings, BookingView, Status, TermsChangedError
 from travel_planner.money import Money, usd
 from travel_planner.problems import Problem
@@ -263,3 +265,97 @@ async def check_booking(
     """
     bookings: Bookings = request.app.state.bookings
     return BookingOut.of(await bookings.check(user, trip_id, booking_id))
+
+
+class BudgetLineOut(BaseModel):
+    item_id: uuid.UUID
+    title: str
+    category: Category
+    starts_at: AwareDatetime
+    amount: Money
+    status: LineStatus
+    # Only a confirmed booking's amount is a confirmed price.
+    price_status: Literal["confirmed", "not_confirmed", "estimate"]
+    booking_id: uuid.UUID | None
+    booking_status: Status | None
+    needs_review: bool
+    # For an estimate: until when its quote holds, and whether that has passed.
+    quote_valid_until: AwareDatetime | None
+    quote_expired: bool
+
+    @classmethod
+    def of(cls, line: Line) -> BudgetLineOut:
+        item = line.item
+        return cls(
+            item_id=item.id,
+            title=item.title,
+            category=item.category,
+            starts_at=item.starts_at,
+            amount=usd(line.amount),
+            status=line.status,
+            price_status={
+                "confirmed": "confirmed",
+                "in_progress": "not_confirmed",
+                "estimate": "estimate",
+            }[line.status],
+            booking_id=line.booking_id,
+            booking_status=cast("Status | None", line.booking_status),
+            needs_review=line.needs_review,
+            quote_valid_until=item.valid_until if line.status == "estimate" else None,
+            quote_expired=line.quote_expired,
+        )
+
+
+class BudgetTotalsOut(BaseModel):
+    confirmed: Money
+    in_progress: Money
+    estimated: Money
+    # The sum of the three: what is compared with the budget.
+    total: Money
+
+
+class BudgetOut(BaseModel):
+    trip_id: uuid.UUID
+    as_of: AwareDatetime
+    budget: Money
+    travelers: int
+    lines: list[BudgetLineOut]
+    totals: BudgetTotalsOut
+    # Exactly one of the two is set.
+    remaining: Money | None
+    over_budget_by: Money | None
+    # The total as a percentage of the budget, such as "87.50".
+    used_percent: str
+    # The total shared among the trip's travelers; the shares add up to it exactly.
+    per_traveler: list[Money]
+    # How the amounts above are computed and rounded (ADR-0012).
+    rules: list[str]
+
+    @classmethod
+    def of(cls, budget: Budget) -> BudgetOut:
+        remaining = budget.remaining
+        return cls(
+            trip_id=budget.trip_id,
+            as_of=budget.as_of,
+            budget=usd(budget.budget),
+            travelers=budget.travelers,
+            lines=[BudgetLineOut.of(line) for line in budget.lines],
+            totals=BudgetTotalsOut(
+                confirmed=usd(budget.total("confirmed")),
+                in_progress=usd(budget.total("in_progress")),
+                estimated=usd(budget.total("estimate")),
+                total=usd(budget.total()),
+            ),
+            remaining=usd(remaining) if remaining >= 0 else None,
+            over_budget_by=usd(-remaining) if remaining < 0 else None,
+            used_percent=str(budget.used_percent),
+            per_traveler=[usd(share) for share in budget.per_traveler],
+            rules=list(RULES),
+        )
+
+
+@router.get("/trips/{trip_id}/budget", responses=_read_errors)
+async def get_trip_budget(trip_id: uuid.UUID, user: CurrentUser, request: Request) -> BudgetOut:
+    """Itemized costs and totals in USD, with confirmed amounts, amounts of bookings in
+    progress and estimates told apart, compared with the trip's budget (US-05)."""
+    return BudgetOut.of(await get_budget(request.app.state.sessions, user, trip_id))
