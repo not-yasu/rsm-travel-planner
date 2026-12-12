@@ -53,6 +53,6 @@ uv run mypy
 Each test that needs a database gets a new, empty one in a shared PostgreSQL container ([ADR-0022](../docs/adr/0022-testing-strategy.md)).
 
 - `test_health.py`: liveness without a database; readiness with an unreachable database, before migrations, when current, and after a newer release migrated the schema.
-- `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four concurrent migrators leave one version row; the `travel-planner-migrate` command.
+- `test_migrations.py`: upgrade, downgrade and upgrade again; models match the migrations; four `travel-planner-migrate` processes started at once all succeed and leave one version row.
 - `test_errors.py`: problem details for 404, 405 (with `Allow`), 422 and application errors; a 500 that logs the traceback without disclosing it; request id propagation and JSON request logs.
 - `test_config.py`: settings from the environment, validation of `DATABASE_URL`, secrets kept out of `repr`.

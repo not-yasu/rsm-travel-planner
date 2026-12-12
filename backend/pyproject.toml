@@ -44,4 +44,6 @@ exclude = ["src/travel_planner/migrations/versions/"]
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
+# A test stuck longer than this dumps every thread's traceback, so a hang in CI is diagnosable.
+faulthandler_timeout = 120
 filterwarnings = ["error"]

@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from travel_planner import app as entrypoints
 from travel_planner import migrations, models  # noqa: F401  (registers the models)
 from travel_planner.db import Base
 
@@ -55,24 +55,33 @@ def test_models_and_migrations_describe_the_same_schema(migrated_database_url: s
     assert _with_connection(migrated_database_url, differences) == []
 
 
-def test_concurrent_migrators_apply_each_revision_once(database_url: str) -> None:
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for future in [pool.submit(migrations.upgrade, database_url) for _ in range(4)]:
-            future.result()
+# The travel-planner-migrate entry point, run with this interpreter.
+MIGRATE_COMMAND = [sys.executable, "-c", "from travel_planner.app import migrate; migrate()"]
+
+
+def test_concurrent_migrate_commands_apply_each_revision_once(database_url: str) -> None:
+    # Separate processes, like several migrate jobs starting at once. Threads would not do:
+    # Alembic keeps its migration context in a module-level proxy that is not thread-safe.
+    environment = {**os.environ, "DATABASE_URL": database_url, "LOG_FORMAT": "json"}
+    processes = [
+        # Fixed command built from sys.executable; no untrusted input.
+        subprocess.Popen(  # noqa: S603
+            MIGRATE_COMMAND,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    try:
+        for process in processes:
+            _, errors = process.communicate(timeout=60)
+            assert process.returncode == 0, errors
+    finally:
+        for process in processes:
+            process.kill()
 
     assert sorted(_with_connection(database_url, _version_rows)) == sorted(
         migrations.expected_schema().heads
-    )
-
-
-def test_migrate_command_reads_the_environment(
-    database_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DATABASE_URL", database_url)
-
-    entrypoints.migrate()
-
-    assert (
-        _with_connection(database_url, migrations.current_revisions)
-        == migrations.expected_schema().heads
     )
