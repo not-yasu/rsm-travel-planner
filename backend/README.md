@@ -197,6 +197,23 @@ A trip document is a PDF summary of the trip at one moment: itinerary, costs and
 - **Damaged files are repaired.** A download whose file is missing or does not match its checksum is refused (503 `document_unavailable`) and the document is generated again from its snapshot. Rendering is deterministic, so the new file is byte for byte the original.
 - **Orphans are swept.** Every hour each worker deletes partial files and files no document refers to, once they are an hour old.
 
+## Live updates
+
+`GET /api/trips/{id}/events` (participants) streams server-sent events about one trip ([ADR-0008](../docs/adr/0008-sse-live-updates.md), [ADR-0035](../docs/adr/0035-live-update-delivery.md)). Events are hints to refetch, never state:
+
+| Event | Data | The client |
+| --- | --- | --- |
+| `ready` | `{}` | Refetches everything it shows. Sent first, after subscribing, so no later change is missed. |
+| `trip.changed`, `item.changed`, `member.changed`, `booking.changed`, `document.changed` | `id`, `version` when the record has one, `deleted` for deletions | Refetches what the event names. |
+| `resync` | `{}` | Refetches everything: notices may have been lost (the server's listening connection dropped, or the client fell more than 100 notices behind). |
+| `access_lost` | `{}` | The stream ends: signed out, session expired, or removed from the trip. |
+
+- **Sent by the database.** Triggers on trips, items, memberships, bookings and documents call `pg_notify` inside the writing transaction: a change is announced only once committed, whoever made it (API, worker, repair).
+- **Every API process listens** on one connection (`travel-planner-live` in `pg_stat_activity`), checked every heartbeat and reopened with growing waits.
+- **Permissions are rechecked** on every event and every heartbeat (`LIVE_HEARTBEAT_SECONDS`, 15). A comment line is sent every heartbeat so proxies keep the connection.
+- **No replay.** A reconnecting client gets `ready` again and refetches. `retry: 3000` asks EventSource to wait 3 seconds before reconnecting.
+- **Stopping the API** ends open streams at once instead of waiting for them.
+
 ## Assistant
 
 A read-only assistant answers questions about a trip using the application's own data through an MCP server ([ADR-0018](../docs/adr/0018-read-only-mcp-server.md) to [ADR-0021](../docs/adr/0021-evaluations.md), [ADR-0034](../docs/adr/0034-assistant-implementation.md)). It needs `ANTHROPIC_API_KEY`; without it the endpoint answers 503 `assistant_not_configured`.
@@ -222,7 +239,7 @@ A read-only assistant answers questions about a trip using the application's own
 Revisions live in [src/travel_planner/migrations/versions](src/travel_planner/migrations/versions) and are numbered. Every ORM model module is imported in [models.py](src/travel_planner/models.py), so autogenerate sees it:
 
 ```bash
-uv run --env-file ../.env alembic revision --autogenerate --rev-id 0008 -m "add live updates"
+uv run --env-file ../.env alembic revision --autogenerate --rev-id 0009 -m "describe the change"
 ```
 
 Review the generated file before committing: autogenerate misses renames and data migrations. A test compares the models with the migrated schema, so a model change without its migration fails CI.
@@ -249,6 +266,7 @@ Each test that needs a database gets a new, empty one in a shared PostgreSQL con
 - `test_search.py`: against the provider mock process. Price, schedule, availability and restrictions labelled as estimates; defaults taken from the trip; one supplier failing or timing out leaves the others' results listed and names it; no matches is `empty`, not a failure; no supplier answering, a rate limit, a provider slower than the timeout or unreachable is a prompt 503 that stores nothing; a stored answer reused by another participant from another process and not across trips or after its window; a partial answer not reused; six identical searches at once sharing one provider call; answers deleted after a day; ranking against the itinerary and budget; nonparticipants unable to tell a search from a missing one.
 - `test_assistant.py`: a scripted model drives the real loop, MCP client and server, tokens, database and provider mock (ADR-0021). The tools the model sees are exactly the read-only set; results go back to the model and are streamed as events; all six tools answer in one round and only a search snapshot is stored; a viewer can ask; a nonparticipant cannot; every tool refuses a trip the user does not participate in; a tool the server does not have, invalid arguments and a provider that does not answer come back as errors; the tools' connections cannot write; too many rounds, a timeout, a refusal, a cut-off answer and an unreachable model end with an error event, never `done`; the MCP endpoint rejects missing, malformed and foreign tokens; tokens expire and cannot be altered.
 - `evals/test_assistant_model.py`: the model-backed evaluation, deselected unless `-m model` (see [Evaluations](../README.md#evaluations)).
+- `test_live.py`: streams read from a real uvicorn server while other API instances and the worker make changes. `ready` first; each kind of change announced with only its identifiers; rolled-back changes announce nothing; other trips' changes are not sent; only participants subscribe; a removed participant's stream ends at once and a signed-out one by the next heartbeat; terminating the listening connection in PostgreSQL makes streams `resync` and recovers; stopping the server ends streams at once; a slow client gets one `resync` instead of a backlog.
 - `test_ranking.py`: the order and the reasons as a pure function: budget before conflicts before price, a stay never conflicting with an event, expired quotes flagged, unavailable offers counted.
 - `test_trips.py`: creating a trip and finding it again from another session and process; invalid input explained with nothing saved; each request tried as viewer, editor and organizer against the permission matrix; a nonparticipant getting the same answer as for a missing trip; sharing by email, changing a role, and removal taking effect on the next request; the organizer fixed, also in the database; `If-Match` missing, malformed and stale; eight simultaneous changes to one version, of which exactly one is saved.
 - `test_policy.py`: the permission matrix of ADR-0017 row by row; the USD wire format.

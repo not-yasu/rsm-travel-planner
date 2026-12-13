@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import signal
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from types import FrameType
 
 import anthropic
 import uvicorn
@@ -18,6 +19,7 @@ from travel_planner import (
     documents,
     health,
     jobs,
+    live,
     migrations,
     search,
     trips,
@@ -90,6 +92,9 @@ def create_app(settings: Settings, *, assistant_model: assistant.Model | None = 
         app.state.provider = provider
         app.state.bookings = _bookings(settings, app.state.sessions, provider)
         app.state.documents = _documents(settings, app.state.sessions)
+        hub = live.Hub(database_url, ping_seconds=settings.live_heartbeat_seconds)
+        app.state.hub = hub
+        listener = asyncio.create_task(hub.run(), name="live-listener")
         app.state.searches = search.Searches(
             app.state.sessions, provider, ttl_seconds=settings.search_ttl_seconds
         )
@@ -115,6 +120,10 @@ def create_app(settings: Settings, *, assistant_model: assistant.Model | None = 
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            hub.close()
+            listener.cancel()
+            with suppress(asyncio.CancelledError):
+                await listener
             if owned_model is not None:
                 await owned_model.aclose()
             await provider.aclose()
@@ -141,6 +150,7 @@ def create_app(settings: Settings, *, assistant_model: assistant.Model | None = 
     api.include_router(bookings.router)
     api.include_router(documents.router)
     api.include_router(assistant.router)
+    api.include_router(live.router)
     app.include_router(api)
     # Bearer tokens, not the session cookie, so outside /api and its CSRF check.
     app.mount("/mcp", assistant.mcp_app(mcp_server))
@@ -165,10 +175,24 @@ def create_app_from_env() -> FastAPI:
     return create_app(_api_settings())
 
 
+class Server(uvicorn.Server):
+    """Uvicorn, ending live update streams as soon as it is asked to stop.
+
+    Uvicorn waits for open connections before shutting down; an event stream never ends by
+    itself, so without this every stop would take the whole graceful timeout.
+    """
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        app = self.config.app
+        if isinstance(app, FastAPI) and isinstance(getattr(app.state, "hub", None), live.Hub):
+            app.state.hub.close_threadsafe()
+        super().handle_exit(sig, frame)
+
+
 def main() -> None:
     """Run the API server (``travel-planner-api``)."""
     settings = _api_settings()
-    uvicorn.run(
+    config = uvicorn.Config(
         create_app(settings),
         host=settings.api_host,
         port=settings.api_port,
@@ -176,6 +200,7 @@ def main() -> None:
         access_log=False,
         timeout_graceful_shutdown=20,
     )
+    Server(config).run()
 
 
 @asynccontextmanager

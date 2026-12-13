@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     documents_dir: Path = Path("var/documents")
     # Attempts to store a document's file before it is reported as failed.
     document_max_tries: int = Field(default=5, gt=0)
+    # Seconds between heartbeats on a live update stream, and between checks that its
+    # user may still see the trip and that the listening connection is alive.
+    live_heartbeat_seconds: float = Field(default=15, gt=0)
     # The assistant (ADR-0019, ADR-0020, ADR-0034). Without an API key it answers 503.
     anthropic_api_key: SecretStr | None = None
     assistant_model: str = "claude-opus-5-5"

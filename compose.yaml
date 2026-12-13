@@ -28,6 +28,7 @@ x-app-environment: &app-environment
   WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
   DOCUMENTS_DIR: /data/documents
   DOCUMENT_MAX_TRIES: ${DOCUMENT_MAX_TRIES:-5}
+  LIVE_HEARTBEAT_SECONDS: ${LIVE_HEARTBEAT_SECONDS:-15}
 
 services:
   postgres:

@@ -4,7 +4,7 @@ Other modules use only what this package exports. Tables and ORM models stay pri
 it (ADR-0002); import-linter enforces that.
 """
 
-from travel_planner.access.api import CurrentUser, require_csrf_header, router
+from travel_planner.access.api import CurrentUser, require_csrf_header, router, still_allowed
 from travel_planner.access.policy import Action, Role
 from travel_planner.access.service import (
     User,
@@ -25,6 +25,7 @@ __all__ = [
     "require_csrf_header",
     "router",
     "seed_test_users",
+    "still_allowed",
     "trip_roles",
     "users_by_id",
 ]
