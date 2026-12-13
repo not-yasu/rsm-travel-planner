@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
@@ -31,8 +31,212 @@ jobs:
           python -m pip install --disable-pip-version-check pre-commit
           pre-commit run --all-files --show-diff-on-failure
         env:
-          # Branch protection is a local guard; CI legitimately runs on main.
+          # Branch protection is a local guard; CI legitimately runs on main and develop.
           SKIP: no-commit-to-branch
+
+  provider-mock:
+    name: Provider mock
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: provider-mock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: provider-mock/uv.lock
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - name: Tests, including the contract check
+        run: uv run pytest
+      - name: Build image
+        run: docker build --tag provider-mock:ci .
+      - name: Smoke test the image
+        env:
+          # The contract's documented demo token, accepted by the mock by default.
+          PROVIDER_TOKEN: travel-demo-token
+        run: |
+          docker run --detach --name provider-mock --publish 4010:4010 provider-mock:ci
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:4010/healthz && break
+            sleep 1
+          done
+          curl --fail --silent --show-error http://127.0.0.1:4010/v1/offers/search \
+            -H "Authorization: Bearer ${PROVIDER_TOKEN}" -H 'Content-Type: application/json' \
+            -d '{"category":"activity","destination":"Rome","startsOn":"2030-06-10","endsOn":"2030-06-10","travelers":2}'
+      - name: Container logs
+        if: always()
+        run: docker logs provider-mock || true
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - name: Module boundaries
+        run: uv run lint-imports
+      - name: Tests against PostgreSQL (testcontainers) and the provider mock process
+        run: uv run pytest
+      - name: The frontend's copy of the OpenAPI document is current
+        run: |
+          uv run travel-planner-openapi > ../frontend/src/api/openapi.json
+          git diff --exit-code -- ../frontend/src/api/openapi.json \
+            || { echo "Run: uv run travel-planner-openapi > ../frontend/src/api/openapi.json" >&2; exit 1; }
+      - name: Build image
+        run: docker build --tag travel-planner-backend:ci .
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+      - name: Install locked dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: The typed client matches the OpenAPI document
+        run: |
+          pnpm run api
+          git diff --exit-code -- src/api/schema.d.ts || { echo "Run: pnpm run api" >&2; exit 1; }
+      - name: Type check
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Tests
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: Build image
+        run: docker build --tag travel-planner-frontend:ci .
+
+  compose:
+    name: Local environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start from scratch with the example configuration
+        run: |
+          cp .env.example .env
+          docker compose up --build --detach
+      - name: Wait until the API is ready
+        run: |
+          for attempt in $(seq 1 60); do
+            curl --fail --silent --show-error http://127.0.0.1:8000/readyz && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: The frontend is served, with the API behind it on the same origin
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          # A client-side route gets the page too, so a reload works.
+          curl --fail --silent --show-error http://127.0.0.1:8080/trips/x/budget | grep -q '<div id="root">'
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/auth/dev-users | grep -q alice@example.test
+      - name: A test user signs in and is recognized
+        run: |
+          curl --fail --silent --show-error --cookie-jar cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"email": "alice@example.test"}' http://127.0.0.1:8000/api/auth/dev-login
+          curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/me
+      - name: The API reaches the provider mock
+        run: |
+          # An unknown offer is answered 422 only if the provider itself said 404.
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"name": "CI", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "100.00", "currency": "USD"}}' \
+            http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"offer_id": "no-such-offer"}' "http://127.0.0.1:8000/api/trips/$trip/items")
+          test "$status" = 422
+          # A search goes through the provider's suppliers and is stored.
+          curl --fail --silent --show-error --cookie cookies.txt \
+            --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"category": "accommodation"}' "http://127.0.0.1:8000/api/trips/$trip/searches" \
+            | python3 -c 'import json, sys; search = json.load(sys.stdin); assert search["outcome"] == "complete" and search["results"], search'
+      - name: The worker books an item through the provider mock
+        run: |
+          api=http://127.0.0.1:8000/api
+          call() { curl --fail --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' "$@"; }
+          trip=$(call --data '{"name": "CI booking", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "900.00", "currency": "USD"}}' "$api/trips" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          offer=$(call --data '{"category": "accommodation"}' "$api/trips/$trip/searches" | python3 -c 'import json, sys; print(json.load(sys.stdin)["results"][0]["offer_id"])')
+          call --data "{\"offer_id\": \"$offer\"}" "$api/trips/$trip/items" > item.json
+          item=$(python3 -c 'import json; print(json.load(open("item.json"))["id"])')
+          terms=$(python3 -c 'import json; item = json.load(open("item.json")); print(json.dumps({"revision": item["revision"], "price": item["price"]}))')
+          booking=$(call --data "$terms" "$api/trips/$trip/items/$item/bookings" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          # The request only records the intent; the worker service confirms it.
+          for attempt in $(seq 1 30); do
+            status=$(call "$api/trips/$trip/bookings/$booking" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])')
+            if [ "$status" = confirmed ]; then exit 0; fi
+            sleep 1
+          done
+          echo "booking still $status after 30 seconds" >&2
+          exit 1
+      - name: The worker generates a trip document and the API serves it intact
+        run: |
+          api=http://127.0.0.1:8000/api
+          call() { curl --fail --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' "$@"; }
+          trip=$(call --data '{"name": "CI document", "destinations": ["Lisbon"], "start_date": "2030-06-10", "end_date": "2030-06-13", "travelers": 2, "budget": {"amount": "900.00", "currency": "USD"}}' "$api/trips" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          document=$(call --request POST "$api/trips/$trip/documents" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+          for attempt in $(seq 1 30); do
+            call "$api/trips/$trip/documents/$document" > document.json
+            status=$(python3 -c 'import json; print(json.load(open("document.json"))["status"])')
+            if [ "$status" = ready ]; then break; fi
+            sleep 1
+          done
+          [ "$status" = ready ] || { echo "document still $status after 30 seconds" >&2; exit 1; }
+          call "$api/trips/$trip/documents/$document/file" --output document.pdf
+          head -c 5 document.pdf | grep -q '%PDF-'
+          # The file served is the one recorded as ready.
+          python3 -c 'import hashlib, json; assert hashlib.sha256(open("document.pdf", "rb").read()).hexdigest() == json.load(open("document.json"))["sha256"]'
+      - name: The MCP server demands a token, and the assistant says when it is not configured
+        run: |
+          # CI has no Anthropic key: the assistant must refuse plainly, not fail.
+          mcp=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
+            --header 'Content-Type: application/json' --header 'Accept: application/json, text/event-stream' \
+            --data '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' http://127.0.0.1:8000/mcp/)
+          [ "$mcp" = 401 ] || { echo "/mcp/ without a token answered $mcp" >&2; exit 1; }
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
+          curl --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
+            --data '{"message": "Find a hotel"}' "http://127.0.0.1:8000/api/trips/$trip/assistant/messages" > assistant.json
+          python3 -c 'import json; body = json.load(open("assistant.json")); assert body["code"] == "assistant_not_configured", body'
+      - name: A participant's live update stream starts with ready
+        run: |
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
+          # The stream never ends by itself: read it for three seconds.
+          curl --silent --no-buffer --max-time 3 --cookie cookies.txt "http://127.0.0.1:8000/api/trips/$trip/events" > events.txt || true
+          grep -q '^event: ready' events.txt || { cat events.txt; exit 1; }
+      - name: Provider mock answers
+        run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
+      - name: Service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop and remove volumes
+        if: always()
+        run: docker compose down --volumes
 
   assignment-integrity:
     name: Assignment files unchanged

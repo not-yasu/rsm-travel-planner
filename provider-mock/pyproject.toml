@@ -1,0 +1,43 @@
+[project]
+name = "provider-mock"
+version = "1.0.0"
+description = "Mock of the external travel provider contract (docs/assignment/openAPI.json)."
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.167.0",
+    "tzdata>=2026.6",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+provider-mock = "provider_mock.app:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "schemathesis>=4.35.3",
+]
+
+[tool.ruff]
+extend = "../ruff.toml"
+src = ["src", "tests"]
+
+[tool.ruff.lint.extend-per-file-ignores]
+# The fixture catalogue is a table: one product per line reads better than wrapped calls.
+"src/provider_mock/catalog.py" = ["E501"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true

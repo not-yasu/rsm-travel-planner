@@ -1,0 +1,124 @@
+# Local environment (ADR-0024). First `cp .env.example .env`, then:
+#   docker compose up --build
+# Data lives in named volumes and survives `docker compose down`; `down --volumes` deletes it.
+name: travel-planner
+
+x-backend: &backend
+  build: ./backend
+  image: travel-planner-backend:local
+  environment: &backend-environment
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set it in .env}:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/${POSTGRES_DB:?set it in .env}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: json
+    # This environment is for local development: test users, plain HTTP.
+    AUTH_DEV_LOGIN: "true"
+    SESSION_COOKIE_SECURE: "false"
+    SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+
+# What the API and the worker share.
+x-app-environment: &app-environment
+  <<: *backend-environment
+  PROVIDER_BASE_URL: http://provider-mock:4010/v1
+  PROVIDER_TOKEN: ${PROVIDER_TOKEN:?set it in .env}
+  PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-5}
+  SEARCH_TTL_SECONDS: ${SEARCH_TTL_SECONDS:-60}
+  BOOKING_RETRY_BASE_SECONDS: ${BOOKING_RETRY_BASE_SECONDS:-5}
+  BOOKING_RETRY_MAX_SECONDS: ${BOOKING_RETRY_MAX_SECONDS:-300}
+  BOOKING_RECONCILE_DAYS: ${BOOKING_RECONCILE_DAYS:-7}
+  WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+  DOCUMENTS_DIR: /data/documents
+  DOCUMENT_MAX_TRIES: ${DOCUMENT_MAX_TRIES:-5}
+  LIVE_HEARTBEAT_SECONDS: ${LIVE_HEARTBEAT_SECONDS:-15}
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set it in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set it in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username \"$$POSTGRES_USER\" --dbname \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  provider-mock:
+    build: ./provider-mock
+    environment:
+      PROVIDER_MOCK_TOKENS: ${PROVIDER_MOCK_TOKENS:?set it in .env}
+      PROVIDER_MOCK_CONTROL_TOKEN: ${PROVIDER_MOCK_CONTROL_TOKEN:-}
+    volumes:
+      - provider-mock-data:/data
+    ports:
+      - "127.0.0.1:4010:4010"
+
+  # One-shot job: applies pending migrations and creates the test users, then exits.
+  # The API starts only after it succeeds.
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "travel-planner-migrate && travel-planner-seed"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    environment:
+      <<: *app-environment
+      API_HOST: 0.0.0.0
+      # Only the API runs the assistant; the worker never gets the key.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-opus-5-5}
+      ASSISTANT_EFFORT: ${ASSISTANT_EFFORT:-medium}
+      ASSISTANT_MAX_TOOL_ROUNDS: ${ASSISTANT_MAX_TOOL_ROUNDS:-8}
+      ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-120}
+    volumes:
+      # Written by the worker, read by the API.
+      - documents-data:/data/documents
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Sends booking requests to the provider and follows them to an outcome. It can be
+  # stopped or killed at any time: its jobs stay in PostgreSQL and are resumed.
+  worker:
+    <<: *backend
+    command: ["travel-planner-worker"]
+    environment: *app-environment
+    volumes:
+      - documents-data:/data/documents
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The frontend, with /api proxied to the API: one origin, as in production (ADR-0023).
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  documents-data:
+  postgres-data:
+  provider-mock-data:

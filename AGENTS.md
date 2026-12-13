@@ -26,15 +26,28 @@ Decisions live in `docs/adr/`. Assumptions and open questions live in `docs/assu
 
 ## Stack
 
-- Backend, provider mock, MCP layer: Python managed with uv; ruff (lint and format), mypy (types), pytest (tests).
-- Frontend: TypeScript, React and Vite, managed with pnpm.
+- Backend, provider mock, MCP layer: Python managed with uv; FastAPI, SQLAlchemy 2.0 and Alembic on PostgreSQL; ruff (lint and format), mypy (types), pytest (tests).
+- Frontend: TypeScript, React, Vite and TanStack Query, managed with pnpm.
+- Architecture: see the [ADR index](docs/adr/README.md). Read the ADR covering an area before changing it; a change that contradicts an ADR needs a new ADR that supersedes it.
 
-Component commands are added here as each component is scaffolded.
+Component commands (run from the component's directory):
+
+| Component | Install | Check |
+| --- | --- | --- |
+| `backend/` | `uv sync` | `uv run mypy && uv run lint-imports && uv run pytest` (needs Docker for PostgreSQL) |
+| `provider-mock/` | `uv sync` | `uv run mypy && uv run pytest` |
+| `frontend/` | `pnpm install` (Node 24) | `pnpm typecheck && pnpm lint && pnpm test` |
+
+After changing the API, regenerate the frontend's client: `uv run travel-planner-openapi > ../frontend/src/api/openapi.json` in `backend/`, then `pnpm run api` in `frontend/`. CI fails when either is out of date.
+
+Each component documents itself in its own README. Component commands are added here as each component is scaffolded.
 
 ## Workflow
 
-- Branch from `main` as `<type>/<short-description>` (`feat/trip-sharing`, `fix/booking-retry`). Never commit to `main` directly; a pre-commit hook blocks it.
-- Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(backend): add trip creation endpoint`. PRs are squash-merged, so the PR title becomes the commit on `main`.
+- Two long-lived branches: `develop` (integration, the default branch) and `main` (released versions only). Never commit to either directly; a pre-commit hook blocks it.
+- Branch from `develop` as `<type>/<short-description>` (`feat/trip-sharing`, `fix/booking-retry`) and open the PR against `develop`.
+- Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(backend): add trip creation endpoint`. PRs into `develop` are squash-merged, so the PR title becomes the commit.
+- Releases are promoted from `develop` to `main` by a PR titled `chore(release): vX.Y.Z`, merged with a merge commit (never squash, so both branches keep a shared history), then tagged. See the README's release section.
 - Reference user stories in PRs (`US-08`) when a change implements or tests one.
 - Before pushing, `pre-commit run --all-files` and the affected test suites must pass.
 - A behavior change ships with a test that fails without it. Prefer tests that exercise real failure modes (timeouts, duplicate requests, concurrent edits, restarts) over tests that only replay canned mock responses.

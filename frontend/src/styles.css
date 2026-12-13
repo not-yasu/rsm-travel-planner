@@ -1,0 +1,44 @@
+/* Plain CSS: enough to read states at a glance (ADR-0023). */
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+  color: #1d2330;
+  background: #f7f8fa;
+}
+body { margin: 0; }
+main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
+main.narrow { max-width: 28rem; }
+.topbar { display: flex; justify-content: space-between; padding: 0.5rem 1rem; background: #1d2330; color: #fff; }
+.topbar a { color: #fff; font-weight: 600; text-decoration: none; }
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #ccd; margin: 1rem 0; flex-wrap: wrap; }
+.tabs a { padding: 0.4rem 0.8rem; text-decoration: none; color: inherit; }
+.tabs a.active { border-bottom: 3px solid #2b59c3; font-weight: 600; }
+.panel { background: #fff; border: 1px solid #dde; border-radius: 6px; padding: 0.75rem 1rem; margin: 1rem 0; }
+.panel label, form label { display: block; margin: 0.4rem 0; }
+.panel.inline label { display: inline-block; margin-right: 0.75rem; }
+.plain, .cards, .items, .warnings { list-style: none; padding: 0; }
+.cards li, .items > li { background: #fff; border: 1px solid #dde; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0; }
+.actions { margin-top: 0.4rem; display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+.state { padding: 0.5rem 0.75rem; border-radius: 6px; margin: 0.5rem 0; }
+.state.loading { color: #556; }
+.state.info { background: #eaf1fd; }
+.state.success { background: #e6f5ea; }
+.state.warning { background: #fff4dc; }
+.state.failed { background: #fde8e8; }
+.state button { margin-left: 0.5rem; }
+.over { color: #b3261e; }
+.badge { display: inline-block; font-size: 0.75rem; padding: 0 0.4rem; border-radius: 999px; background: #e3e5ea; text-transform: lowercase; }
+.badge-confirmed, .badge-ok, .badge-ready, .badge-fits_budget { background: #cdebd5; }
+.badge-failed, .badge-rejected, .badge-over_budget, .badge-conflict, .badge-unavailable { background: #f6cfcf; }
+.badge-unknown, .badge-pending, .badge-needs_review, .badge-needs_confirmation, .badge-partial,
+.badge-warning, .badge-expired, .badge-quote_expired { background: #fbe3a6; }
+.badge-estimate, .badge-not_confirmed, .badge-in_progress, .badge-requested, .badge-submitting,
+.badge-waiting, .badge-running, .badge-booking { background: #d8e3f8; }
+.live { font-size: 0.8rem; color: #556; margin-left: 0.5rem; }
+.live-reconnecting, .live-closed { color: #9a5b00; }
+table { border-collapse: collapse; margin: 0.5rem 0; background: #fff; }
+th, td { text-align: left; padding: 0.3rem 0.6rem; border-bottom: 1px solid #eee; }
+.exchange { background: #fff; border: 1px solid #dde; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0; }
+.question { font-weight: 600; }
+.answer { white-space: pre-wrap; }
+textarea { width: 100%; min-height: 4rem; }

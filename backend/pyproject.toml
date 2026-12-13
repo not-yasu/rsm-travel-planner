@@ -1,0 +1,138 @@
+[project]
+name = "travel-planner"
+version = "1.0.0"
+description = "Travel planner backend"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "anthropic>=2.20",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.167.0",
+    "fpdf2>=2.8",
+    "httpx2>=2.18.1",
+    "mcp>=2.3",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "structlog>=26.1.0",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+travel-planner-api = "travel_planner.app:main"
+travel-planner-migrate = "travel_planner.app:migrate"
+travel-planner-openapi = "travel_planner.app:openapi"
+travel-planner-seed = "travel_planner.app:seed"
+travel-planner-worker = "travel_planner.app:worker"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "asyncpg-stubs>=0.32.0",
+    "import-linter>=2.17",
+    "mypy>=2.4.1",
+    "pypdf>=5",
+    "pytest>=9.2.0",
+    "testcontainers[postgres]>=4.15.0",
+]
+
+[tool.ruff]
+extend = "../ruff.toml"
+src = ["src", "tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+# Alembic revision files are loaded by path, not imported as a package.
+exclude = ["src/travel_planner/migrations/versions/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Model-backed evaluations cost money and run only on request: `pytest -m model` (ADR-0021).
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not model"]
+markers = ["model: calls the real model; needs ANTHROPIC_API_KEY and costs money"]
+xfail_strict = true
+# A test stuck longer than this dumps every thread's traceback, so a hang in CI is diagnosable.
+faulthandler_timeout = 120
+filterwarnings = [
+    "error",
+    # FastAPI builds each route's parameters on its first request and silences this
+    # pydantic warning there with warnings.catch_warnings(), which is not thread-safe:
+    # simultaneous first requests in tests can restore "error" in the middle of another
+    # thread's build and turn the silenced warning into a 500. Ignore it as FastAPI does.
+    "ignore::pydantic.warnings.UnsupportedFieldAttributeWarning",
+]
+
+# Module boundaries (ADR-0002), checked with `uv run lint-imports`.
+[tool.importlinter]
+root_package = "travel_planner"
+
+[[tool.importlinter.contracts]]
+name = "Modules depend only on the modules below them"
+type = "layers"
+layers = [
+    "travel_planner.assistant | travel_planner.documents | travel_planner.live",
+    "travel_planner.bookings | travel_planner.search",
+    "travel_planner.trips",
+    "travel_planner.access | travel_planner.provider | travel_planner.jobs",
+]
+
+[[tool.importlinter.contracts]]
+name = "A module's tables and internals are private to it"
+type = "forbidden"
+source_modules = [
+    "travel_planner.trips",
+    "travel_planner.search",
+    "travel_planner.bookings",
+    "travel_planner.documents",
+    "travel_planner.assistant",
+    "travel_planner.live",
+]
+forbidden_modules = [
+    "travel_planner.access.api",
+    "travel_planner.access.models",
+    "travel_planner.access.policy",
+    "travel_planner.access.service",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Bookings are used only through what the module exports"
+type = "forbidden"
+source_modules = ["travel_planner.documents", "travel_planner.assistant"]
+forbidden_modules = [
+    "travel_planner.bookings.api",
+    "travel_planner.bookings.budget",
+    "travel_planner.bookings.models",
+    "travel_planner.bookings.service",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Trips are used only through what the module exports"
+type = "forbidden"
+source_modules = [
+    "travel_planner.search",
+    "travel_planner.bookings",
+    "travel_planner.documents",
+    "travel_planner.assistant",
+]
+forbidden_modules = [
+    "travel_planner.trips.api",
+    "travel_planner.trips.items",
+    "travel_planner.trips.items_api",
+    "travel_planner.trips.itinerary",
+    "travel_planner.trips.models",
+    "travel_planner.trips.service",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "The assistant cannot start work: bookings and documents begin as queued jobs"
+type = "forbidden"
+source_modules = ["travel_planner.assistant"]
+forbidden_modules = ["travel_planner.jobs"]
+allow_indirect_imports = true
