@@ -90,7 +90,7 @@ docker compose kill worker
 docker compose start worker
 ```
 
-The booking stays where it was while no worker runs. When the dead worker's lease runs out (60 seconds), the new worker takes the job over: the booking shows **unknown**, then **confirmed**, and the provider still holds exactly one booking for it.
+The booking stays where it was while no worker runs. When the dead worker's lease runs out (60 seconds), the new worker takes the job over and asks the provider about the booking under its idempotency key. The booking becomes **confirmed** and the provider still holds exactly one booking for it. It shows **unknown** first only if the dead worker had already waited out its 5-second timeout before it was killed.
 
 Test: `test_a_worker_killed_mid_booking_is_resumed_by_another_without_a_duplicate`.
 
