@@ -93,8 +93,44 @@ jobs:
         run: uv run lint-imports
       - name: Tests against PostgreSQL (testcontainers) and the provider mock process
         run: uv run pytest
+      - name: The frontend's copy of the OpenAPI document is current
+        run: |
+          uv run travel-planner-openapi > ../frontend/src/api/openapi.json
+          git diff --exit-code -- ../frontend/src/api/openapi.json \
+            || { echo "Run: uv run travel-planner-openapi > ../frontend/src/api/openapi.json" >&2; exit 1; }
       - name: Build image
         run: docker build --tag travel-planner-backend:ci .
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+      - name: Install locked dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: The typed client matches the OpenAPI document
+        run: |
+          pnpm run api
+          git diff --exit-code -- src/api/schema.d.ts || { echo "Run: pnpm run api" >&2; exit 1; }
+      - name: Type check
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Tests
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: Build image
+        run: docker build --tag travel-planner-frontend:ci .
 
   compose:
     name: Local environment
@@ -113,6 +149,12 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: The frontend is served, with the API behind it on the same origin
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          # A client-side route gets the page too, so a reload works.
+          curl --fail --silent --show-error http://127.0.0.1:8080/trips/x/budget | grep -q '<div id="root">'
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/auth/dev-users | grep -q alice@example.test
       - name: A test user signs in and is recognized
         run: |
           curl --fail --silent --show-error --cookie-jar cookies.txt \

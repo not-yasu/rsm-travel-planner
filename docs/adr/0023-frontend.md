@@ -1,6 +1,6 @@
 # ADR-0023: Frontend with React, Vite and TanStack Query
 
-- Status: Accepted
+- Status: Accepted; runtime, serving, routing and tests are decided in [ADR-0036](0036-frontend-implementation.md)
 - Date: 2026-12-10
 
 ## Context

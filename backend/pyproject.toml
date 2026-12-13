@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 travel-planner-api = "travel_planner.app:main"
 travel-planner-migrate = "travel_planner.app:migrate"
+travel-planner-openapi = "travel_planner.app:openapi"
 travel-planner-seed = "travel_planner.app:seed"
 travel-planner-worker = "travel_planner.app:worker"
 
