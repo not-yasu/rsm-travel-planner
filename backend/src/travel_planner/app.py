@@ -8,6 +8,7 @@ import signal
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from importlib import metadata
 from types import FrameType
 
 import anthropic
@@ -134,7 +135,7 @@ def create_app(settings: Settings, *, assistant_model: assistant.Model | None = 
 
     app = FastAPI(
         title="RSM Travel Planner API",
-        version="0.1.0",
+        version=metadata.version("travel-planner"),
         lifespan=lifespan,
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
