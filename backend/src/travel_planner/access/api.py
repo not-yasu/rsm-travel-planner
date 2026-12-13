@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from travel_planner.access import service
-from travel_planner.access.policy import Role
+from travel_planner.access.policy import Action, Role
 from travel_planner.access.service import Member, User
 from travel_planner.config import Settings
 from travel_planner.problems import Problem
@@ -47,6 +47,25 @@ async def current_user(request: Request) -> User:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+async def still_allowed(request: Request, trip_id: uuid.UUID, action: Action) -> bool:
+    """Whether the request's session is still valid and still allows the action.
+
+    For requests that outlive a moment, such as a live update stream: the session may be
+    signed out or expire, and the user may be removed from the trip, while it is open.
+    """
+    token = request.cookies.get(SESSION_COOKIE)
+    sessions = request.app.state.sessions
+    user = await service.authenticate(sessions, token) if token else None
+    if user is None:
+        return False
+    async with sessions() as session:
+        try:
+            await service.authorize(session, user, trip_id, action)
+        except Problem:
+            return False
+    return True
 
 
 def _settings(request: Request) -> Settings:

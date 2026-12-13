@@ -181,6 +181,12 @@ jobs:
           curl --silent --show-error --cookie cookies.txt --header 'Content-Type: application/json' --header 'X-Requested-With: ci' \
             --data '{"message": "Find a hotel"}' "http://127.0.0.1:8000/api/trips/$trip/assistant/messages" > assistant.json
           python3 -c 'import json; body = json.load(open("assistant.json")); assert body["code"] == "assistant_not_configured", body'
+      - name: A participant's live update stream starts with ready
+        run: |
+          trip=$(curl --fail --silent --show-error --cookie cookies.txt http://127.0.0.1:8000/api/trips | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
+          # The stream never ends by itself: read it for three seconds.
+          curl --silent --no-buffer --max-time 3 --cookie cookies.txt "http://127.0.0.1:8000/api/trips/$trip/events" > events.txt || true
+          grep -q '^event: ready' events.txt || { cat events.txt; exit 1; }
       - name: Provider mock answers
         run: curl --fail --silent --show-error http://127.0.0.1:4010/healthz
       - name: Service logs

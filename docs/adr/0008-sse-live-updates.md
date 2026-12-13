@@ -1,6 +1,6 @@
 # ADR-0008: Live updates with Server-Sent Events and refetch
 
-- Status: Accepted
+- Status: Accepted; event names, notice delivery and access checks are refined by [ADR-0035](0035-live-update-delivery.md)
 - Date: 2026-12-10
 
 ## Context
