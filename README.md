@@ -61,7 +61,7 @@ docker compose up --build
 | `web` | http://127.0.0.1:8080 | **The application.** Sign in as a test user (Alice organizes; Bruno, Carla and Diego can be shared with). nginx serves the frontend and proxies `/api` |
 | `api` | http://127.0.0.1:8000 | `/healthz`, `/readyz`, OpenAPI docs at `/api/docs`; sign in as a test user with `POST /api/auth/dev-login` |
 | `provider-mock` | http://127.0.0.1:4010/v1 | Control API at `/_control`; see [provider-mock/README.md](provider-mock/README.md) |
-| `postgres` | 127.0.0.1:5432 | Credentials from `.env` |
+| `postgres` | 127.0.0.1:5432 | Credentials from `.env`; set `POSTGRES_HOST_PORT` there if 5432 is already in use |
 | `migrate` | | One-shot job: migrations, then the test users; the API starts after it succeeds |
 
 Data is kept in named volumes across `docker compose down`; `docker compose down --volumes` deletes it.
