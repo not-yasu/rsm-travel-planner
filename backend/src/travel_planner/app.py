@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import signal
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from types import FrameType
@@ -236,6 +238,18 @@ async def _work(settings: Settings) -> None:
 def worker() -> None:
     """Run the background worker (``travel-planner-worker``)."""
     asyncio.run(_work(_api_settings()))
+
+
+def openapi() -> None:
+    """Print the API's OpenAPI document (``travel-planner-openapi``).
+
+    The frontend's typed client is generated from it (ADR-0023); CI fails when the
+    committed copy is out of date. Needs no database or configuration.
+    """
+    settings = Settings(database_url="postgresql+asyncpg://openapi@localhost/openapi")
+    document = create_app(settings).openapi()
+    # Bytes, so Windows does not turn the line endings into CRLF.
+    sys.stdout.buffer.write((json.dumps(document, indent=2, sort_keys=True) + "\n").encode())
 
 
 def migrate() -> None:

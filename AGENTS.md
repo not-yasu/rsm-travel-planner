@@ -36,6 +36,9 @@ Component commands (run from the component's directory):
 | --- | --- | --- |
 | `backend/` | `uv sync` | `uv run mypy && uv run lint-imports && uv run pytest` (needs Docker for PostgreSQL) |
 | `provider-mock/` | `uv sync` | `uv run mypy && uv run pytest` |
+| `frontend/` | `pnpm install` (Node 24) | `pnpm typecheck && pnpm lint && pnpm test` |
+
+After changing the API, regenerate the frontend's client: `uv run travel-planner-openapi > ../frontend/src/api/openapi.json` in `backend/`, then `pnpm run api` in `frontend/`. CI fails when either is out of date.
 
 Each component documents itself in its own README. Component commands are added here as each component is scaffolded.
 

@@ -19,10 +19,11 @@ Travel planning platform built as a take-home assignment: shared trips with role
 │   ├── adr/             # Architecture decision records
 │   ├── assumptions.md   # Assumptions and open questions
 │   └── ai-usage.md      # How AI was used and how its output was verified
-├── backend/             # API and migrations (FastAPI, SQLAlchemy, Alembic, PostgreSQL)
+├── backend/             # API, worker, MCP server, assistant, migrations (FastAPI, SQLAlchemy, PostgreSQL)
+├── frontend/            # Web app (React, Vite, TanStack Query), served by nginx
 ├── provider-mock/       # Mock of the external provider contract (FastAPI + SQLite)
 ├── .github/             # CI workflows, PR template, Dependabot
-├── compose.yaml         # Local environment: PostgreSQL, provider mock, migrations, API
+├── compose.yaml         # Local environment: PostgreSQL, provider mock, migrations, API, worker, web
 ├── .env.example         # Every environment variable, with example values
 ├── AGENTS.md            # Rules for AI coding agents (imported by CLAUDE.md)
 └── ruff.toml            # Shared Python lint/format configuration
@@ -32,7 +33,7 @@ Travel planning platform built as a take-home assignment: shared trips with role
 
 - Git
 - [uv](https://docs.astral.sh/uv/): Python toolchain and dependencies
-- Node.js 20+ and [pnpm](https://pnpm.io/): frontend
+- Node.js 24 LTS (see [frontend/.nvmrc](frontend/.nvmrc)) with pnpm through Corepack (`corepack enable`): frontend
 - [pre-commit](https://pre-commit.com/): `uv tool install pre-commit`
 - Docker with Compose v2: the local environment and the backend tests (PostgreSQL in testcontainers)
 
@@ -55,6 +56,7 @@ docker compose up --build
 
 | Service | Address | Notes |
 | --- | --- | --- |
+| `web` | http://127.0.0.1:8080 | **The application.** Sign in as a test user (Alice organizes; Bruno, Carla and Diego can be shared with). nginx serves the frontend and proxies `/api` |
 | `api` | http://127.0.0.1:8000 | `/healthz`, `/readyz`, OpenAPI docs at `/api/docs`; sign in as a test user with `POST /api/auth/dev-login` |
 | `provider-mock` | http://127.0.0.1:4010/v1 | Control API at `/_control`; see [provider-mock/README.md](provider-mock/README.md) |
 | `postgres` | 127.0.0.1:5432 | Credentials from `.env` |
@@ -72,6 +74,14 @@ uv run --env-file ../.env travel-planner-seed
 uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_env --reload
 ```
 
+And the frontend with hot reload, proxying `/api` to that API ([frontend/README.md](frontend/README.md)):
+
+```bash
+cd frontend
+pnpm install
+pnpm dev   # http://127.0.0.1:5173
+```
+
 ## Quality checks
 
 | Check | Command | Runs in |
@@ -82,6 +92,7 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 | Assignment files unchanged | `cd docs/assignment && sha256sum --check SHA256SUMS` | CI |
 | Provider mock: types, tests, contract check, image | `cd provider-mock && uv run mypy && uv run pytest` | CI |
 | Backend: types, module boundaries, tests against PostgreSQL, image | `cd backend && uv run mypy && uv run lint-imports && uv run pytest` | CI |
+| Frontend: typed client current with the API, types, lint, tests, build, image | `cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build` | CI |
 | Local environment starts from scratch, is ready, signs a test user in, searches the provider mock, has the worker confirm a booking and generate a document that the API then serves | `docker compose up --build` | CI |
 
 ## Tests
@@ -90,7 +101,7 @@ uv run --env-file ../.env uvicorn --factory travel_planner.app:create_app_from_e
 
 - **Backend** ([backend/tests](backend/tests)): tests run against a real PostgreSQL started by testcontainers, with a fresh database per test ([ADR-0022](docs/adr/0022-testing-strategy.md)). They cover readiness (unreachable database, pending migrations, a schema already migrated by a newer release), migrations (round trip, models matching migrations, concurrent migrators applying each revision once), problem details, request ids, sessions (a restart, sign-out of a copied token, expiry, only hashes stored, CSRF, the development login disabled), and trips: every request against the permission matrix for each role, a nonparticipant unable to tell a trip from a missing one, access revoked on the next request, and exactly one of several simultaneous changes to the same version being saved while the others receive the current state. Itinerary tests run against the provider mock as a separate process and inject its failures (unavailable, rate-limited, slower than the timeout, unreachable): nothing is saved and the answer comes within the timeout. They also cover the same offer added by several editors at once, stale moves and removals, and each warning. Search tests use the same mock process with individual suppliers failing: partial results that stay useful, an empty result told apart from a failed search, stored answers reused within their freshness window and not across trips, and simultaneous identical searches sharing one provider call. Booking tests run the worker against the same mock: a response lost after the provider committed the booking, an outage, a rate limit, pending outcomes that confirm or fail, simultaneous requests and simultaneous workers for one item, and a worker process killed in the middle of a booking and resumed by another. In each, the provider ends with exactly one booking and an unknown outcome is never shown as success or failure.
 
-_TBD: application suites, priorities, coverage and limitations._
+- **Frontend** ([frontend/src](frontend/src)): component tests with Vitest and Testing Library against a fake API that answers as the backend does, problem details included. They cover changed terms shown for review before a booking is requested again, unknown booking outcomes never shown as booked, a stale itinerary change reloaded instead of overwritten, partial search results with the failed supplier named, the assistant's streamed answer with an incomplete one left out of the conversation, and live update events invalidating exactly what they name (everything on `ready` and `resync`). The frontend and the backend together are exercised by the Compose job in CI, not by browser tests.
 
 ## Evaluations
 
