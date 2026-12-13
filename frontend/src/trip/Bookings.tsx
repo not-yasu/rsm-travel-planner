@@ -18,12 +18,26 @@ import { Badge, ErrorNotice, Loading, Notice } from "../ui";
 /** Unresolved outcomes are shown as such: never as booked, never as failed (US-08). */
 const SETTLED = new Set(["confirmed", "failed", "rejected"]);
 
-export function BookingsView({ trip }: { trip: Trip }) {
-  const bookings = useQuery({
-    queryKey: keys.bookings(trip.id),
+export function useBookings(tripId: string) {
+  return useQuery({
+    queryKey: keys.bookings(tripId),
     queryFn: () =>
-      unwrap(api.GET("/api/trips/{trip_id}/bookings", { params: { path: { trip_id: trip.id } } })),
+      unwrap(api.GET("/api/trips/{trip_id}/bookings", { params: { path: { trip_id: tripId } } })),
   });
+}
+
+/** Each item's latest booking attempt, by item id. */
+export function latestBookings(bookings: Booking[] | undefined): Map<string, Booking> {
+  const latest = new Map<string, Booking>();
+  for (const booking of bookings ?? []) {
+    const seen = latest.get(booking.item_id);
+    if (!seen || booking.attempt > seen.attempt) latest.set(booking.item_id, booking);
+  }
+  return latest;
+}
+
+export function BookingsView({ trip }: { trip: Trip }) {
+  const bookings = useBookings(trip.id);
   const itinerary = useQuery({
     queryKey: keys.itinerary(trip.id),
     queryFn: () =>
@@ -151,7 +165,8 @@ function BookingRow({ trip, booking }: { trip: Trip; booking: Booking }) {
     <li>
       <div>
         <strong>{booking.accepted.title}</strong> {formatMoney(booking.accepted.price)}{" "}
-        <Badge status={booking.status} /> <Badge status={booking.price_status} />
+        <Badge status={booking.status} />{" "}
+        {booking.price_status !== booking.status ? <Badge status={booking.price_status} /> : null}
         {booking.needs_review ? <Badge status="needs_review" /> : null}
       </div>
       <div>{booking.explanation}</div>
