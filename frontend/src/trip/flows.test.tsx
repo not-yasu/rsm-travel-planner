@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -78,6 +78,38 @@ describe("itinerary (US-04, US-06)", () => {
     expect(moved?.headers.get("If-Match")).toBe('"1"');
     expect(moved?.body).toEqual({ after: null });
     await waitFor(() => expect(loads).toBeGreaterThan(1));
+  });
+});
+
+describe("itinerary prices (US-05, US-08)", () => {
+  it("shows a price as confirmed only when the item's latest booking is confirmed", async () => {
+    fakeApi({
+      [`GET ${base}/itinerary`]: () =>
+        json(
+          itinerary([
+            item({ id: "i1", title: "Alfama hotel", held: true }),
+            item({ id: "i2", title: "Fado night", held: true }),
+            item({ id: "i3", title: "Sintra trip" }),
+          ]),
+        ),
+      [`GET ${base}/bookings`]: () =>
+        json([
+          booking({ id: "b1", item_id: "i1", attempt: 1, status: "failed" }),
+          booking({ id: "b2", item_id: "i1", attempt: 2, status: "confirmed", price_status: "confirmed" }),
+          booking({ id: "b3", item_id: "i2", status: "unknown" }),
+        ]),
+    });
+    renderAt(<ItineraryView trip={trip()} />);
+
+    const hotel = (await screen.findByText("Alfama hotel")).closest("li") as HTMLElement;
+    await waitFor(() => expect(within(hotel).getAllByText("confirmed")).toHaveLength(2));
+    expect(within(hotel).queryByText("estimate")).not.toBeInTheDocument();
+    const fado = screen.getByText("Fado night").closest("li") as HTMLElement;
+    expect(within(fado).getByText("unknown")).toBeInTheDocument();
+    expect(within(fado).getByText("estimate")).toBeInTheDocument();
+    expect(within(fado).queryByText("confirmed")).not.toBeInTheDocument();
+    const sintra = screen.getByText("Sintra trip").closest("li") as HTMLElement;
+    expect(within(sintra).getByText("estimate")).toBeInTheDocument();
   });
 });
 

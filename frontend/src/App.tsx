@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, Route, Routes } from "react-router";
 
 import { api, ApiError, unwrap } from "./api/client";
-import { keys } from "./live";
+import { keys, newSession } from "./live";
 import { SignIn } from "./pages/SignIn";
 import { TripPage } from "./pages/TripPage";
 import { Trips } from "./pages/Trips";
@@ -17,7 +17,7 @@ export function App() {
   });
   const signOut = useMutation({
     mutationFn: () => unwrap(api.POST("/api/auth/logout")),
-    onSuccess: () => queryClient.clear(),
+    onSuccess: () => newSession(queryClient),
   });
 
   if (me.isPending) return <Loading what="your session" />;

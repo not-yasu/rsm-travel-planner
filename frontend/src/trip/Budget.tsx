@@ -67,7 +67,11 @@ export function BudgetView({ trip }: { trip: Trip }) {
               <td>{formatMoney(line.amount)}</td>
               <td>
                 <Badge status={line.status} />{" "}
-                {line.booking_status ? <Badge status={line.booking_status} /> : null}
+                {line.booking_status && line.booking_status !== line.status ? (
+                  <>
+                    booking <Badge status={line.booking_status} />{" "}
+                  </>
+                ) : null}
                 {line.quote_expired ? <Badge status="quote_expired" /> : null}
                 {line.needs_review ? <Badge status="needs_review" /> : null}
               </td>

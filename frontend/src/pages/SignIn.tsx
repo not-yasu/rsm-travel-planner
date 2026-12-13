@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, unwrap } from "../api/client";
-import { keys } from "../live";
+import { newSession } from "../live";
 import { ErrorNotice, Loading } from "../ui";
 
 /** Development sign-in as one of the seeded test users (ADR-0016, Q-016). */
@@ -13,10 +13,7 @@ export function SignIn() {
   });
   const signIn = useMutation({
     mutationFn: (email: string) => unwrap(api.POST("/api/auth/dev-login", { body: { email } })),
-    onSuccess: (user) => {
-      queryClient.clear();
-      queryClient.setQueryData(keys.me, user);
-    },
+    onSuccess: () => newSession(queryClient),
   });
 
   return (

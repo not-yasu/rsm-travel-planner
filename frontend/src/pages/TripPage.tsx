@@ -61,7 +61,9 @@ function TripLayout({ trip, live }: { trip: Trip; live: LiveStatus }) {
       </p>
       <nav className="tabs">
         {tabs.map(([path, label]) => (
-          <NavLink key={path} to={path} end>
+          // Absolute: inside the `/trips/:tripId/*` route a relative link would resolve against
+          // the current section (`.../itinerary/search`).
+          <NavLink key={path} to={path ? `/trips/${trip.id}/${path}` : `/trips/${trip.id}`} end>
             {label}
           </NavLink>
         ))}

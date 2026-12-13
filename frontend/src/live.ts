@@ -32,6 +32,16 @@ const AFFECTS: Record<string, ((tripId: string) => readonly unknown[])[]> = {
 
 export type LiveStatus = "connecting" | "live" | "reconnecting" | "closed";
 
+/**
+ * Starts over after signing in or out: drops everything cached for the previous user and asks the
+ * API who is signed in now. Clearing the whole cache would also drop the query the shell observes,
+ * which then never learns about the new session.
+ */
+export function newSession(queryClient: QueryClient): Promise<void> {
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== keys.me[0] });
+  return queryClient.resetQueries({ queryKey: keys.me });
+}
+
 export function applyEvent(queryClient: QueryClient, tripId: string, name: string): void {
   if (name === "ready" || name === "resync") {
     void queryClient.invalidateQueries({ queryKey: keys.trip(tripId) });
