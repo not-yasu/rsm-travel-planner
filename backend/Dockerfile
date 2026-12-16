@@ -4,7 +4,7 @@
 # (travel-planner-migrate). ADR-0002, ADR-0025.
 
 # Build stage: install the locked dependencies and the package into a virtual environment.
-FROM python:3.13.18-slim-trixie AS build
+FROM python:3.15.3-slim-trixie AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -14,7 +14,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-editable
 
 # Runtime stage: only the virtual environment, run as an unprivileged user.
-FROM python:3.13.18-slim-trixie
+FROM python:3.15.3-slim-trixie
 # /data/documents holds trip documents; a volume mounted there starts with this owner.
 RUN useradd --system --uid 10001 --no-create-home app \
     && mkdir -p /data/documents && chown app /data/documents
